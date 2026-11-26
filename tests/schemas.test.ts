@@ -1,6 +1,8 @@
 import { assertEquals, assertThrows } from "jsr:@std/assert";
 import {
     AddTargetInputSchema,
+    AssetIdentifierSchema,
+    buildAutoRedeemEmbed,
     buildClosedPositionEmbed,
     buildClosedPositionsSummaryEmbed,
     ClosedPositionsQuerySchema,
@@ -448,4 +450,80 @@ Deno.test("buildClosedPositionsSummaryEmbed - construit et valide un payload de 
     assertEquals(parsed.embeds.length, 1);
     assertEquals(parsed.embeds[0]?.title?.includes("Bilan Global"), true);
     assertEquals(parsed.embeds[0]?.color, 0x00c853);
+});
+
+Deno.test("AssetIdentifierSchema - accepte les token IDs ERC-1155 décimaux et les adresses/hashes hex", () => {
+    const tokenId = "86238856930269158297633894715344370305155758731248529282208377802102469059377";
+    assertEquals(AssetIdentifierSchema.parse(tokenId), tokenId);
+    assertEquals(
+        AssetIdentifierSchema.parse("0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E"),
+        "0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e"
+    );
+    assertThrows(() => AssetIdentifierSchema.parse("not-a-valid-asset"), Error);
+});
+
+Deno.test("PolymarketRawActivityTradeSchema - ne fabrique plus de BUY @ 0.50 sur une activité REDEEM/CONVERSION", () => {
+    const redeemRaw = PolymarketRawActivityTradeSchema.parse({
+        type: "REDEEM",
+        timestamp: 1795691075,
+        side: "",
+        price: 0,
+        size: 100,
+    });
+    assertEquals(redeemRaw.type, "REDEEM");
+    assertEquals(redeemRaw.side, undefined);
+    assertEquals(redeemRaw.price, 0);
+
+    const conversionRaw = PolymarketRawActivityTradeSchema.parse({
+        type: "CONVERSION",
+        timestamp: 1795691779,
+    });
+    assertEquals(conversionRaw.side, undefined);
+    assertEquals(conversionRaw.price, undefined);
+    assertEquals(conversionRaw.size, undefined);
+});
+
+Deno.test("ClosePositionInputSchema & buildClosedPositionEmbed - gère RESOLVED_CANCELLED (50/50)", () => {
+    const input = ClosePositionInputSchema.parse({
+        closeReason: "RESOLVED_CANCELLED",
+        payoutPricePerShare: 0.5,
+        settledPayoutUsdc: 10.46,
+    });
+    assertEquals(input.closeReason, "RESOLVED_CANCELLED");
+    assertEquals(input.payoutPricePerShare, 0.5);
+
+    const cancelledPos = {
+        id: "pos-cancel-1",
+        conditionId: "0xe4701628a8a5a26993f4949c5e74712be1dba01793d3cd0eb7006c3c9dadf38c",
+        assetAddress:
+            "86238856930269158297633894715344370305155758731248529282208377802102469059377",
+        marketSlug: "ufc-kev-uro-2026-11-14",
+        marketQuestion: "UFC 334: Kevin Holland vs. Uroš Medic",
+        outcomeLabel: "Uroš Medic",
+        status: "CLOSED" as const,
+        closeReason: "RESOLVED_CANCELLED" as const,
+        settledPayoutUsdc: 10.46,
+        realizedPnlUsdc: -1.7,
+        totalShares: 20.92,
+        avgEntryPrice: 0.5813,
+        totalInvestedUsdc: 12.16,
+        currentMarketPrice: 0.5,
+        currentMarketValueUsdc: 10.46,
+        unrealizedPnlUsdc: 0,
+        unrealizedPnlPercent: 0,
+        targetAddress: "0xf0318c3200000000000000000000000000000001",
+        openedAt: Date.now() - 3600000,
+        closedAt: Date.now(),
+        updatedAt: Date.now(),
+    };
+
+    const embed = buildClosedPositionEmbed(cancelledPos, "BreakTheBank");
+    assertEquals(embed.embeds[0]?.title?.includes("ANNULÉE 50/50"), true);
+    assertEquals(embed.embeds[0]?.color, 0x64748b);
+
+    const redeemEmbed = buildAutoRedeemEmbed(cancelledPos, `0x${"a".repeat(64)}`, false);
+    assertEquals(redeemEmbed.embeds[0]?.title?.includes("Remboursement 50/50"), true);
+
+    const query = ClosedPositionsQuerySchema.parse({ status: "CANCELLED" });
+    assertEquals(query.status, "CANCELLED");
 });

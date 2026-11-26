@@ -9,6 +9,15 @@ export const EthereumAddressSchema = z
     )
     .transform((val) => val.toLowerCase());
 
+export const AssetIdentifierSchema = z
+    .string()
+    .trim()
+    .refine(
+        (val) => /^0x[a-fA-F0-9]{40,64}$/.test(val) || /^\d{1,80}$/.test(val),
+        "Format d'identifiant d'actif invalide (adresse/hash hexadécimal 0x ou token ID ERC-1155 décimal attendu)"
+    )
+    .transform((val) => (val.startsWith("0x") ? val.toLowerCase() : val));
+
 export const PositiveNumberSchema = z.number().positive("La valeur doit être strictement positive");
 
 export const NonNegativeNumberSchema = z.number().min(0, "La valeur ne peut pas être négative");

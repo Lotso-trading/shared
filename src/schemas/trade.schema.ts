@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+    AssetIdentifierSchema,
     EthereumAddressSchema,
     NonNegativeNumberSchema,
     PositiveNumberSchema,
@@ -25,7 +26,7 @@ export const DetectedTradeSchema = z.object({
     eventSlug: z.string().optional(),
     marketQuestion: z.string().min(1, "La question du marché est requise"),
     conditionId: z.string().min(1, "L'identifiant de condition est requis"),
-    assetAddress: EthereumAddressSchema,
+    assetAddress: AssetIdentifierSchema,
     outcomeIndex: z.number().int().min(0, "L'index de l'issue doit être positif"),
     outcomeLabel: z.string().min(1, "Le libellé de l'issue est requis"),
     endDate: z.string().optional(),
@@ -72,6 +73,7 @@ export const ExecutedTradeSchema = z.object({
 export const PolymarketRawActivityTradeSchema = z
     .object({
         id: z.string().optional(),
+        type: z.string().optional(),
         transactionHash: z.string().optional(),
         transaction_hash: z.string().optional(),
         timestamp: z.coerce.number(),
@@ -80,9 +82,12 @@ export const PolymarketRawActivityTradeSchema = z
         side: z
             .string()
             .optional()
-            .transform((val) => (val?.toUpperCase() === "SELL" ? "SELL" : "BUY")),
-        price: z.coerce.number().optional().default(0.5),
-        size: z.coerce.number().optional().default(10),
+            .transform((val) => {
+                const upper = val?.trim().toUpperCase();
+                return upper === "BUY" || upper === "SELL" ? upper : undefined;
+            }),
+        price: z.coerce.number().optional(),
+        size: z.coerce.number().optional(),
         usdcSize: z.coerce.number().optional(),
         usdc_size: z.coerce.number().optional(),
         asset: z.string().optional(),
