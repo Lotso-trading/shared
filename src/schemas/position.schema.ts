@@ -56,6 +56,8 @@ export const PositionExitOrderSchema = z.object({
 });
 
 export const ClosePositionInputSchema = z.object({
+    positionId: z.string().min(1).optional(),
+    assetAddress: AssetIdentifierSchema.optional(),
     closeReason: PositionCloseReasonSchema,
     winningOutcome: z.string().trim().min(1).optional(),
     payoutPricePerShare: NonNegativeNumberSchema.max(1).optional(),
