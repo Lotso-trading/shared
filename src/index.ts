@@ -8,3 +8,4 @@ export * from "./types/trade.ts";
 export * from "./utils/discord-formatter.ts";
 export * from "./utils/polymarket-url.ts";
 export * from "./utils/risk-calculator.ts";
+export * from "./utils/version.ts";
