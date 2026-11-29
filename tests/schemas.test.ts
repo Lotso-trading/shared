@@ -2,16 +2,19 @@ import { assertEquals, assertThrows } from "jsr:@std/assert";
 import {
     AddTargetInputSchema,
     AssetIdentifierSchema,
+    BatchWhaleTradeResolutionsInputSchema,
     buildAutoRedeemEmbed,
     buildClosedPositionEmbed,
     buildClosedPositionsSummaryEmbed,
     ClosedPositionsQuerySchema,
     ClosePositionInputSchema,
+    classifyRejectionCategory,
     DEFAULT_RISK_CONFIG,
     DetectedTradeSchema,
     DiscordWebhookPayloadSchema,
     EthereumAddressSchema,
     ExecutedTradeSchema,
+    estimateIntendedOrderUsdc,
     PaginationQuerySchema,
     PeriodSummaryQuerySchema,
     PolymarketRawActivityTradeSchema,
@@ -25,6 +28,7 @@ import {
     UpdateTargetInputSchema,
     validateRiskConfigCoherence,
     WalletAdjustmentInputSchema,
+    WhaleTradeSchema,
 } from "../src/index.ts";
 
 Deno.test("EthereumAddressSchema - valide et normalise en minuscules", () => {
@@ -667,4 +671,79 @@ Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de 
     });
     assertEquals(effective.maxCapPerTradeUsdc, 25);
     assertEquals(effective.copySellOrders, false);
+});
+
+Deno.test("WhaleTradeSchema, classifyRejectionCategory & estimateIntendedOrderUsdc - valident et estiment les rejets", () => {
+    assertEquals(
+        classifyRejectionCategory("SOLDE_INSUFFISANT : Cash disponible 2.00 <= Réserve 5.00"),
+        "CAPITAL_BALANCE"
+    );
+    assertEquals(classifyRejectionCategory("SLIPPAGE_EXCESSIF (+8.2% > 2.0%)"), "SLIPPAGE");
+    assertEquals(classifyRejectionCategory("EXPOSITION_MAX_MARCHE_ATTEINTE"), "RISK_LIMITS");
+    assertEquals(classifyRejectionCategory("COOLDOWN_ANTI_RAFALE (15s < 60s)"), "COOLDOWN_PRICE");
+    assertEquals(classifyRejectionCategory("BOT_EN_PAUSE"), "COOLDOWN_PRICE");
+    assertEquals(classifyRejectionCategory("INCONNU"), "OTHER");
+
+    // Quand le cash disponible est nul (<= réserve), l'estimateur utilise le capital de référence
+    const estZeroCash = estimateIntendedOrderUsdc({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            sizingMode: "PERCENT_BALANCE",
+            balancePercentPerTrade: 0.05,
+            maxCapPerTradeUsdc: 50,
+            simulatedBalanceUsdc: 1000,
+        },
+        target: { weightMultiplier: 1 },
+        effectiveBalanceUsdc: 0,
+        referenceCapitalUsdc: 500,
+        whaleTradeUsdc: 200,
+        intendedPrice: 0.5,
+    });
+    assertEquals(estZeroCash.intendedOrderUsdc, 25);
+    assertEquals(estZeroCash.intendedShares, 50);
+
+    // En mode FIXED_USDC avec poids cible et plafond
+    const estFixed = estimateIntendedOrderUsdc({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            sizingMode: "FIXED_USDC",
+            fixedTradeAmountUsdc: 20,
+            maxCapPerTradeUsdc: 30,
+        },
+        target: { weightMultiplier: 2 },
+        effectiveBalanceUsdc: 1,
+        whaleTradeUsdc: 500,
+        intendedPrice: 0.4,
+    });
+    assertEquals(estFixed.intendedOrderUsdc, 30);
+    assertEquals(estFixed.intendedShares, 75);
+
+    const parsedWhaleTrade = WhaleTradeSchema.parse({
+        detectedTradeId: "det_123",
+        targetAddress: "0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e",
+        conditionId: "cond_1",
+        side: "BUY",
+        price: 0.55,
+        sizeShares: 200,
+        sizeUsdc: 110,
+        detectedAt: 1700000000000,
+        botAction: "REJECTED",
+        rejectionReason: "SLIPPAGE_EXCESSIF",
+        rejectionCategory: "SLIPPAGE",
+        intendedOrderUsdc: 25,
+        intendedShares: 45.45,
+    });
+    assertEquals(parsedWhaleTrade.resolutionStatus, "OPEN");
+
+    const parsedBatch = BatchWhaleTradeResolutionsInputSchema.parse({
+        items: [
+            {
+                conditionId: "cond_1",
+                isClosed: true,
+                resolutionType: "WIN_LOSS",
+                winningOutcome: "Yes",
+            },
+        ],
+    });
+    assertEquals(parsedBatch.items.length, 1);
 });

@@ -10,6 +10,14 @@ import {
 
 export const TradeSideSchema = z.enum(["BUY", "SELL"]);
 
+export const RejectionCategorySchema = z.enum([
+    "CAPITAL_BALANCE",
+    "SLIPPAGE",
+    "RISK_LIMITS",
+    "COOLDOWN_PRICE",
+    "OTHER",
+]);
+
 export const TradeStatusSchema = z.enum([
     "DETECTED",
     "VALIDATED",
@@ -66,6 +74,11 @@ export const ExecutedTradeSchema = z.object({
     transactionHash: z.string().optional(),
     status: TradeStatusSchema,
     rejectionReason: z.string().optional(),
+    rejectionCategory: RejectionCategorySchema.optional(),
+    whaleShares: NonNegativeNumberSchema.optional(),
+    whaleSizeUsdc: NonNegativeNumberSchema.optional(),
+    intendedOrderUsdc: NonNegativeNumberSchema.optional(),
+    intendedShares: NonNegativeNumberSchema.optional(),
     isDryRun: z.boolean(),
     executedAt: UnixTimestampSchema,
 });

@@ -1,5 +1,6 @@
 import type { MinTradeBehavior, RiskConfig, SizingMode } from "../types/risk.ts";
 import type { TargetTrader } from "../types/target.ts";
+import type { RejectionCategory } from "../types/trade.ts";
 
 export interface BotBudgetBreakdown {
     readonly effectiveBaseCapitalUsdc: number;
@@ -602,4 +603,128 @@ export function validateRiskConfigCoherence(
     }
 
     return issues;
+}
+
+const CAPITAL_BALANCE_CODES = ["SOLDE_INSUFFISANT", "PERTE_MAX_JOURNALIERE_ATTEINTE"] as const;
+const SLIPPAGE_CODES = [
+    "SLIPPAGE_EXCESSIF",
+    "SLIPPAGE_VENTE_EXCESSIF",
+    "PRIX_CARNET_INDISPONIBLE",
+] as const;
+const RISK_LIMIT_CODES = [
+    "EXPOSITION_MAX_MARCHE_ATTEINTE",
+    "EXPOSITION_MAX_BALEINE_ATTEINTE",
+    "MAX_POSITIONS_OUVERTES_ATTEINT",
+    "ACCUMULATION_MARCHE_DESACTIVEE",
+    "TAILLE_SOUS_MINIMUM",
+    "TRADE_BALEINE_TROP_PETIT",
+    "CLOB_REJECTION",
+    "CLOB_ERROR",
+] as const;
+const COOLDOWN_PRICE_CODES = [
+    "COOLDOWN_ANTI_RAFALE",
+    "COTE_TROP_FAIBLE",
+    "COTE_TROP_ELEVEE",
+    "BORNES_COTES_INVALIDES",
+    "BOT_EN_PAUSE",
+    "COMBO_PARLAY_NON_SUPPORTE",
+    "CONDITION_ID_INVALIDE",
+] as const;
+
+/**
+ * Regroupe un motif brut de rejet en famille analytique pour les filtres du tableau de bord.
+ */
+export function classifyRejectionCategory(reason?: string | null): RejectionCategory {
+    const normalized = (reason ?? "").trim().toUpperCase();
+    if (!normalized) return "OTHER";
+    if (CAPITAL_BALANCE_CODES.some((code) => normalized.includes(code))) {
+        return "CAPITAL_BALANCE";
+    }
+    if (SLIPPAGE_CODES.some((code) => normalized.includes(code))) {
+        return "SLIPPAGE";
+    }
+    if (RISK_LIMIT_CODES.some((code) => normalized.includes(code))) {
+        return "RISK_LIMITS";
+    }
+    if (COOLDOWN_PRICE_CODES.some((code) => normalized.includes(code))) {
+        return "COOLDOWN_PRICE";
+    }
+    return "OTHER";
+}
+
+export interface IntendedOrderEstimateInput {
+    readonly config: RiskConfig;
+    readonly target?: Partial<TargetTrader> | null;
+    readonly effectiveBalanceUsdc: number;
+    readonly referenceCapitalUsdc?: number;
+    readonly whaleTradeUsdc: number;
+    readonly intendedPrice: number;
+}
+
+export interface IntendedOrderEstimateResult {
+    readonly intendedOrderUsdc: number;
+    readonly intendedShares: number;
+}
+
+/**
+ * Estime la mise théorique qu'aurait engagée le bot sans blocage (solde nul, risque, slippage, pause).
+ * Utilisé pour mesurer fidèlement les gains manqués et pertes évitées sur les rejets.
+ */
+export function estimateIntendedOrderUsdc(
+    input: IntendedOrderEstimateInput
+): IntendedOrderEstimateResult {
+    const { config } = input;
+    const rules = resolveEffectiveTargetRules(config, input.target);
+    const minReserve = Math.max(0, Number(config.minCashReserveUsdc ?? 5.0));
+    const effectiveBalance = Math.max(0, Number(input.effectiveBalanceUsdc || 0));
+    const fallbackRef =
+        Number(config.maxAllocatedCapitalUsdc || 0) > 0
+            ? Number(config.maxAllocatedCapitalUsdc)
+            : Number(config.simulatedBalanceUsdc ?? 0);
+    const referenceCapital =
+        input.referenceCapitalUsdc !== undefined && input.referenceCapitalUsdc > 0
+            ? Math.max(0, Number(input.referenceCapitalUsdc))
+            : Math.max(0, fallbackRef);
+
+    const sizingBalance =
+        effectiveBalance > minReserve
+            ? effectiveBalance
+            : Math.max(effectiveBalance, referenceCapital);
+
+    const { raw } = computeRawSizing(rules, sizingBalance, input.whaleTradeUsdc);
+    const minTradeSize = Math.max(0, Number(config.minTradeSizeUsdc ?? 2.0));
+    let sized = raw;
+    if (
+        minTradeSize > 0 &&
+        sized < minTradeSize &&
+        (config.minTradeBehavior ?? "CLAMP_TO_MIN") !== "SKIP"
+    ) {
+        sized = minTradeSize;
+    }
+
+    const globalMaxCap = Math.max(0, Number(config.maxCapPerTradeUsdc ?? 50.0));
+    const targetOnlyCap =
+        input.target?.maxUsdcPerTrade && input.target.maxUsdcPerTrade > 0
+            ? input.target.maxUsdcPerTrade
+            : undefined;
+
+    if (targetOnlyCap !== undefined && targetOnlyCap < sized) {
+        sized = targetOnlyCap;
+    }
+    if (globalMaxCap > 0 && globalMaxCap < sized) {
+        sized = globalMaxCap;
+    }
+
+    const intendedOrderUsdc = Math.round(Math.max(0, sized) * 100) / 100;
+    const safePrice =
+        Number.isFinite(input.intendedPrice) && input.intendedPrice > 0 && input.intendedPrice < 1
+            ? input.intendedPrice
+            : 0.5;
+    const intendedShares =
+        intendedOrderUsdc > 0 ? Math.floor((intendedOrderUsdc / safePrice) * 100) / 100 : 0;
+
+    return {
+        intendedOrderUsdc,
+        intendedShares,
+    };
 }
