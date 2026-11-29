@@ -7,6 +7,7 @@ import {
     buildClosedPositionsSummaryEmbed,
     ClosedPositionsQuerySchema,
     ClosePositionInputSchema,
+    DEFAULT_RISK_CONFIG,
     DetectedTradeSchema,
     DiscordWebhookPayloadSchema,
     EthereumAddressSchema,
@@ -15,10 +16,14 @@ import {
     PeriodSummaryQuerySchema,
     PolymarketRawActivityTradeSchema,
     RiskConfigSchema,
+    resolveEffectiveTargetRules,
     ServiceVersionsSchema,
     SyncRequestResponseSchema,
+    simulateOrderDecision,
     TradesQuerySchema,
     UpdateRiskConfigInputSchema,
+    UpdateTargetInputSchema,
+    validateRiskConfigCoherence,
     WalletAdjustmentInputSchema,
 } from "../src/index.ts";
 
@@ -526,4 +531,140 @@ Deno.test("ClosePositionInputSchema & buildClosedPositionEmbed - gère RESOLVED_
 
     const query = ClosedPositionsQuerySchema.parse({ status: "CANCELLED" });
     assertEquals(query.status, "CANCELLED");
+});
+
+Deno.test("RiskConfigSchema & TargetSchemas - accepte les bornes étendues et surcharges par baleine", () => {
+    const favoritesOnly = RiskConfigSchema.parse({
+        ...DEFAULT_RISK_CONFIG,
+        sizingMode: "FIXED_USDC",
+        fixedTradeAmountUsdc: 15,
+        minCashReserveUsdc: 0,
+        minTradeSizeUsdc: 0,
+        minTradeBehavior: "SKIP",
+        minPrice: 0.65,
+        maxPrice: 0.95,
+        buyCooldownSeconds: 0,
+        maxOpenPositions: 12,
+        maxDailyLossUsdc: 40,
+        allowMarketAccumulation: false,
+        sellExitStrategy: "FIXED_PERCENT",
+        sellExitPercent: 50,
+        autoRedeemEnabled: false,
+    });
+    assertEquals(favoritesOnly.minPrice, 0.65);
+    assertEquals(favoritesOnly.minCashReserveUsdc, 0);
+    assertEquals(favoritesOnly.sizingMode, "FIXED_USDC");
+
+    const partialUpdate = UpdateRiskConfigInputSchema.parse({
+        buyCooldownSeconds: 120,
+    });
+    assertEquals(partialUpdate.buyCooldownSeconds, 120);
+    assertEquals(partialUpdate.sizingMode, undefined);
+
+    const targetPatch = UpdateTargetInputSchema.parse({
+        sizingModeOverride: "PROPORTIONAL_TO_WHALE",
+        maxExposureUsdc: null,
+        copySellOrders: false,
+        minPrice: 0.2,
+        maxPrice: 0.8,
+    });
+    assertEquals(targetPatch.sizingModeOverride, "PROPORTIONAL_TO_WHALE");
+    assertEquals(targetPatch.maxExposureUsdc, null);
+    assertEquals(targetPatch.copySellOrders, false);
+
+    assertThrows(() => UpdateTargetInputSchema.parse({ minPrice: 0.8, maxPrice: 0.4 }), Error);
+});
+
+Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de mise, SKIP/CLAMP et conflits", () => {
+    const baseTarget = {
+        weightMultiplier: 1.5,
+        maxUsdcPerTrade: 40,
+        minWhaleTradeUsdc: 20,
+    };
+
+    // 1. Mode FIXED_USDC avec poids 1.5x -> $10 * 1.5 = $15
+    const fixedSim = simulateOrderDecision({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            sizingMode: "FIXED_USDC",
+            fixedTradeAmountUsdc: 10,
+            maxCapPerTradeUsdc: 50,
+        },
+        target: baseTarget,
+        effectiveBalanceUsdc: 200,
+        whaleTradeUsdc: 100,
+        marketPrice: 0.5,
+    });
+    assertEquals(fixedSim.accepted, true);
+    assertEquals(fixedSim.finalOrderUsdc, 15);
+
+    // 2. Mode PROPORTIONAL_TO_WHALE (10% de 100$ * 1.5x = 15$)
+    const propSim = simulateOrderDecision({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            sizingMode: "PROPORTIONAL_TO_WHALE",
+            whaleProportionPercent: 10,
+        },
+        target: baseTarget,
+        effectiveBalanceUsdc: 200,
+        whaleTradeUsdc: 100,
+        marketPrice: 0.5,
+    });
+    assertEquals(propSim.accepted, true);
+    assertEquals(propSim.finalOrderUsdc, 15);
+
+    // 3. Mode SKIP sous le minimum (50 * 0.02 = 1.00$ < min 2.00$)
+    const skipSim = simulateOrderDecision({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            balancePercentPerTrade: 0.02,
+            minTradeSizeUsdc: 2,
+            minTradeBehavior: "SKIP",
+        },
+        effectiveBalanceUsdc: 50,
+        whaleTradeUsdc: 100,
+        marketPrice: 0.5,
+    });
+    assertEquals(skipSim.accepted, false);
+    assertEquals(skipSim.rejectionCode, "TAILLE_SOUS_MINIMUM");
+
+    // 4. Mode CLAMP_TO_MIN sous le minimum -> remonte à 2.00$
+    const clampSim = simulateOrderDecision({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            balancePercentPerTrade: 0.02,
+            minTradeSizeUsdc: 2,
+            minTradeBehavior: "CLAMP_TO_MIN",
+        },
+        effectiveBalanceUsdc: 50,
+        whaleTradeUsdc: 100,
+        marketPrice: 0.5,
+    });
+    assertEquals(clampSim.accepted, true);
+    assertEquals(clampSim.finalOrderUsdc, 2);
+
+    // 5. Détecteur de cohérence + fusion des règles cible
+    const issues = validateRiskConfigCoherence({
+        ...DEFAULT_RISK_CONFIG,
+        minTradeSizeUsdc: 60,
+        maxCapPerTradeUsdc: 50,
+        minPrice: 0.7,
+        maxPrice: 0.6,
+    });
+    assertEquals(
+        issues.some((i) => i.code === "INVALID_PRICE_RANGE" && i.level === "error"),
+        true
+    );
+    assertEquals(
+        issues.some((i) => i.code === "MIN_EXCEEDS_MAX_CAP" && i.level === "warning"),
+        true
+    );
+
+    const effective = resolveEffectiveTargetRules(DEFAULT_RISK_CONFIG, {
+        weightMultiplier: 2,
+        maxUsdcPerTrade: 25,
+        copySellOrders: false,
+    });
+    assertEquals(effective.maxCapPerTradeUsdc, 25);
+    assertEquals(effective.copySellOrders, false);
 });
