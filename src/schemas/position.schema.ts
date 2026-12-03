@@ -42,6 +42,7 @@ export const OpenPositionSchema = z.object({
     unrealizedPnlUsdc: z.number(),
     unrealizedPnlPercent: z.number(),
     targetAddress: EthereumAddressSchema,
+    isDryRun: z.boolean().optional(),
     openedAt: UnixTimestampSchema,
     updatedAt: UnixTimestampSchema,
 });
