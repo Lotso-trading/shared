@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { EthereumAddressSchema, UnixTimestampSchema } from "./common.schema.ts";
-import { TradeSideSchema, TradeStatusSchema } from "./trade.schema.ts";
+import { RejectionCategorySchema, TradeSideSchema, TradeStatusSchema } from "./trade.schema.ts";
+import {
+    WhaleTradeBotActionSchema,
+    WhaleTradeResolutionStatusSchema,
+} from "./whale-trade.schema.ts";
 
 export const SortOrderSchema = z.enum(["asc", "desc"]);
 
@@ -116,4 +120,115 @@ export const ApiErrorResponseSchema = z.object({
         message: z.string().min(1),
         details: z.unknown().optional(),
     }),
+});
+
+export const PerformanceWindowSchema = z.enum(["1H", "24H", "3J", "1M", "ALL"]);
+
+export const PerformanceDashboardQuerySchema = z.object({
+    period: PerformanceWindowSchema.default("ALL"),
+    targetAddress: z.string().trim().min(1).default("ALL"),
+    categories: z.string().trim().optional(),
+    maxPoints: z.coerce.number().int().min(30).max(400).default(200),
+    maxMarkers: z.coerce.number().int().min(10).max(120).default(60),
+});
+
+export const PerformanceSeriesPointSchema = z.object({
+    timestamp: z.number(),
+    botPnlUsdc: z.number(),
+    counterfactualPnlUsdc: z.number(),
+    whalePnlUsdc: z.number(),
+    portfolioValueUsdc: z.number(),
+    botRoiPercent: z.number(),
+    counterfactualRoiPercent: z.number(),
+    whaleRoiPercent: z.number(),
+    whaleCumulativeInvestedUsdc: z.number(),
+    botCumulativeInvestedUsdc: z.number(),
+});
+
+export const PerformanceHighlightMarkerSchema = z.object({
+    key: z.string().min(1),
+    timestamp: z.number(),
+    kind: z.enum(["REPLICATED", "REJECTED", "WHALE_ONLY"]),
+    side: TradeSideSchema.optional(),
+    price: z.number().optional(),
+    costUsdc: z.number().optional(),
+    shares: z.number().optional(),
+    targetAddress: z.string().optional(),
+    targetAlias: z.string().optional(),
+    marketQuestion: z.string().optional(),
+    outcomeLabel: z.string().optional(),
+    botAction: WhaleTradeBotActionSchema.optional(),
+    rejectionReason: z.string().optional(),
+    rejectionCategory: RejectionCategorySchema.optional(),
+    whaleShares: z.number().optional(),
+    whaleSizeUsdc: z.number().optional(),
+    intendedOrderUsdc: z.number().optional(),
+    intendedShares: z.number().optional(),
+    resolutionStatus: WhaleTradeResolutionStatusSchema.optional(),
+    potentialPnlUsdc: z.number().optional(),
+    isUnrealizedPotential: z.boolean().optional(),
+    whaleTradePnlUsdc: z.number().optional(),
+    botPnlUsdc: z.number(),
+    counterfactualPnlUsdc: z.number(),
+    whalePnlUsdc: z.number(),
+    botRoiPercent: z.number(),
+    counterfactualRoiPercent: z.number(),
+    whaleRoiPercent: z.number(),
+});
+
+export const RejectionCategoryStatsSchema = z.object({
+    category: RejectionCategorySchema,
+    label: z.string().min(1),
+    shortLabel: z.string().min(1),
+    count: z.number().int().min(0),
+    resolvedCount: z.number().int().min(0),
+    pendingCount: z.number().int().min(0),
+    intendedStakeUsdc: z.number(),
+    missedGainsUsdc: z.number(),
+    avoidedLossesUsdc: z.number(),
+    netImpactUsdc: z.number(),
+    latentPnlUsdc: z.number(),
+});
+
+export const RejectionImpactSummarySchema = z.object({
+    categories: z.array(RejectionCategoryStatsSchema),
+    totalCount: z.number().int().min(0),
+    resolvedCount: z.number().int().min(0),
+    pendingCount: z.number().int().min(0),
+    intendedStakeUsdc: z.number(),
+    missedGainsUsdc: z.number(),
+    avoidedLossesUsdc: z.number(),
+    netImpactUsdc: z.number(),
+    latentPnlUsdc: z.number(),
+});
+
+export const WhaleComparisonRowSchema = z.object({
+    targetAddress: z.string().min(1),
+    targetAlias: z.string().min(1),
+    replicatedCount: z.number().int().min(0),
+    botInvestedUsdc: z.number(),
+    botPnlUsdc: z.number(),
+    botRoiPercent: z.number(),
+    whaleTradesCount: z.number().int().min(0),
+    whaleInvestedUsdc: z.number(),
+    whalePnlUsdc: z.number(),
+    whaleRoiPercent: z.number(),
+    rejectedCount: z.number().int().min(0),
+    missedGainsUsdc: z.number(),
+    avoidedLossesUsdc: z.number(),
+    netRejectionImpactUsdc: z.number(),
+});
+
+export const PerformanceDashboardResponseSchema = z.object({
+    period: PerformanceWindowSchema,
+    targetAddress: z.string().min(1),
+    timeRange: z.object({
+        min: z.number(),
+        max: z.number(),
+    }),
+    totalRawPoints: z.number().int().min(0),
+    series: z.array(PerformanceSeriesPointSchema),
+    markers: z.array(PerformanceHighlightMarkerSchema),
+    rejectionSummary: RejectionImpactSummarySchema,
+    whaleBreakdown: z.array(WhaleComparisonRowSchema),
 });

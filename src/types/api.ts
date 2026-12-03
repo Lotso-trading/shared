@@ -3,17 +3,25 @@ import type {
     ApiErrorResponseSchema,
     ClosedPositionsTotalsSchema,
     PaginationQuerySchema,
+    PerformanceDashboardQuerySchema,
+    PerformanceDashboardResponseSchema,
+    PerformanceHighlightMarkerSchema,
+    PerformanceSeriesPointSchema,
+    PerformanceWindowSchema,
     PeriodGranularitySchema,
     PeriodSortFieldSchema,
     PeriodSummaryItemSchema,
     PeriodSummaryQuerySchema,
     PeriodSummaryResponseSchema,
+    RejectionCategoryStatsSchema,
+    RejectionImpactSummarySchema,
     ServiceVersionsSchema,
     SortOrderSchema,
     SyncRequestResponseSchema,
     TradeModeFilterSchema,
     TradeSortFieldSchema,
     TradesQuerySchema,
+    WhaleComparisonRowSchema,
 } from "../schemas/api.schema.ts";
 
 export type SortOrder = z.infer<typeof SortOrderSchema>;
@@ -31,6 +39,15 @@ export type PeriodSummaryResponse = z.infer<typeof PeriodSummaryResponseSchema>;
 export type ServiceVersions = z.infer<typeof ServiceVersionsSchema>;
 export type SyncRequestResponse = z.infer<typeof SyncRequestResponseSchema>;
 export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>;
+export type PerformanceWindow = z.infer<typeof PerformanceWindowSchema>;
+export type PerformanceDashboardQueryParsed = z.infer<typeof PerformanceDashboardQuerySchema>;
+export type PerformanceDashboardQuery = z.input<typeof PerformanceDashboardQuerySchema>;
+export type PerformanceSeriesPoint = z.infer<typeof PerformanceSeriesPointSchema>;
+export type PerformanceHighlightMarker = z.infer<typeof PerformanceHighlightMarkerSchema>;
+export type RejectionCategoryStatsSummary = z.infer<typeof RejectionCategoryStatsSchema>;
+export type RejectionImpactSummaryData = z.infer<typeof RejectionImpactSummarySchema>;
+export type WhaleComparisonRow = z.infer<typeof WhaleComparisonRowSchema>;
+export type PerformanceDashboardResponse = z.infer<typeof PerformanceDashboardResponseSchema>;
 
 export interface ApiSuccessResponse<T> {
     readonly success: true;
