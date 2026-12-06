@@ -5,6 +5,7 @@ export interface ClosedPositionsSummary {
     totalCount: number;
     wonCount: number;
     lostCount: number;
+    cancelledCount?: number;
     whaleSellCount: number;
     totalInvestedUsdc: number;
     totalPayoutUsdc: number;
@@ -39,6 +40,7 @@ export function buildClosedPositionEmbed(
 ): DiscordWebhookPayload {
     const invested = position.totalInvestedUsdc;
     const isExplicitWin = position.closeReason === "RESOLVED_WIN";
+    const isCancelled = position.closeReason === "RESOLVED_CANCELLED";
 
     // En cas de victoire sur marché résolu, le payout par part est contractuellement de 1.000 USDC.
     // On garantit que le payout reflète fidèlement la totalité des parts détenues.
@@ -51,9 +53,11 @@ export function buildClosedPositionEmbed(
             ? nominalWinPayout
             : position.settledPayoutUsdc !== undefined
               ? position.settledPayoutUsdc
-              : position.realizedPnlUsdc !== undefined
-                ? Math.max(0, invested + position.realizedPnlUsdc)
-                : 0;
+              : isCancelled
+                ? Math.round(position.totalShares * 0.5 * 100) / 100
+                : position.realizedPnlUsdc !== undefined
+                  ? Math.max(0, invested + position.realizedPnlUsdc)
+                  : 0;
 
     const realizedPnl =
         nominalWinPayout !== undefined
@@ -65,16 +69,21 @@ export function buildClosedPositionEmbed(
     const roiPercent = invested > 0 ? (realizedPnl / invested) * 100 : 0;
     const pnlSign = realizedPnl >= 0 ? "+" : "";
 
-    const isWin = isExplicitWin || (realizedPnl > 0 && payout > 0);
+    const isWin = !isCancelled && (isExplicitWin || (realizedPnl > 0 && payout > 0));
     const isLoss =
-        position.closeReason === "RESOLVED_LOSS" ||
-        (realizedPnl < 0 && (payout === 0 || position.closeReason !== "WHALE_SELL"));
+        !isCancelled &&
+        (position.closeReason === "RESOLVED_LOSS" ||
+            (realizedPnl < 0 && (payout === 0 || position.closeReason !== "WHALE_SELL")));
 
     let statusTitle: string;
     let embedColor: number;
     let closeReasonLabel: string;
 
-    if (
+    if (isCancelled) {
+        statusTitle = `⚪ Position Clôturée : ANNULÉE 50/50 [${pnlSign}${realizedPnl.toFixed(2)} USDC (${pnlSign}${roiPercent.toFixed(1)}%)]`;
+        embedColor = 0x64748b; // Slate neutre
+        closeReasonLabel = "Marché Annulé (Résolution 50/50 ⚖️)";
+    } else if (
         position.closeReason === "RESOLVED_WIN" ||
         (isWin && !position.closeReason?.includes("SELL"))
     ) {
@@ -112,13 +121,17 @@ export function buildClosedPositionEmbed(
     const finalPrice =
         position.currentMarketPrice !== undefined
             ? position.currentMarketPrice
-            : isWin
-              ? 1.0
-              : isLoss
-                ? 0.0
-                : position.totalShares > 0
+            : isCancelled
+              ? position.totalShares > 0
                   ? payout / position.totalShares
-                  : 0;
+                  : 0.5
+              : isWin
+                ? 1.0
+                : isLoss
+                  ? 0.0
+                  : position.totalShares > 0
+                    ? payout / position.totalShares
+                    : 0;
 
     return {
         username: "Lotso",
@@ -204,6 +217,11 @@ export function buildClosedPositionsSummaryEmbed(
             : 0;
     const embedColor = summary.totalRealizedPnlUsdc >= 0 ? 0x00c853 : 0xd50000;
 
+    const cancelledPart =
+        summary.cancelledCount && summary.cancelledCount > 0
+            ? ` / ${summary.cancelledCount} ⚪`
+            : "";
+
     return {
         username: "Lotso",
         embeds: [
@@ -214,7 +232,7 @@ export function buildClosedPositionsSummaryEmbed(
                 fields: [
                     {
                         name: "Positions Clôturées",
-                        value: `**${summary.totalCount}** trades (${summary.wonCount} 🏆 / ${summary.lostCount} ❌ / ${summary.whaleSellCount} 🐋)`,
+                        value: `**${summary.totalCount}** trades (${summary.wonCount} 🏆 / ${summary.lostCount} ❌ / ${summary.whaleSellCount} 🐋${cancelledPart})`,
                         inline: true,
                     },
                     {
@@ -268,14 +286,20 @@ export function buildAutoRedeemEmbed(
         ? `[\`${txHash.slice(0, 10)}...${txHash.slice(-8)}\`](https://polygonscan.com/tx/${txHash})`
         : `\`${txHash}\``;
 
+    const isCancelled = position.closeReason === "RESOLVED_CANCELLED";
+
     return {
         username: "Lotso",
         embeds: [
             {
-                title: `⚡ Auto-Redeem : Gain Réclamé avec Succès !${dryRunBadge}`,
+                title: isCancelled
+                    ? `⚡ Auto-Redeem : Remboursement 50/50 Réclamé !${dryRunBadge}`
+                    : `⚡ Auto-Redeem : Gain Réclamé avec Succès !${dryRunBadge}`,
                 url: marketUrl,
-                description: `Réclamation automatique des gains sur **Polymarket**`,
-                color: 0x00c853, // Vert émeraude
+                description: isCancelled
+                    ? `Réclamation automatique du remboursement 50/50 sur **Polymarket**`
+                    : `Réclamation automatique des gains sur **Polymarket**`,
+                color: isCancelled ? 0x64748b : 0x00c853,
                 fields: [
                     {
                         name: "Marché",
@@ -283,7 +307,7 @@ export function buildAutoRedeemEmbed(
                         inline: false,
                     },
                     {
-                        name: "Issue Gagnante",
+                        name: isCancelled ? "Issue Remboursée" : "Issue Gagnante",
                         value: `**${position.outcomeLabel}**`,
                         inline: true,
                     },

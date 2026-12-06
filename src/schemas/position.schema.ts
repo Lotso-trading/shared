@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+    AssetIdentifierSchema,
     EthereumAddressSchema,
     NonNegativeNumberSchema,
     PositiveNumberSchema,
@@ -13,6 +14,7 @@ export const PositionStatusSchema = z.enum(["OPEN", "CLOSED"]);
 export const PositionCloseReasonSchema = z.enum([
     "RESOLVED_WIN",
     "RESOLVED_LOSS",
+    "RESOLVED_CANCELLED",
     "WHALE_SELL",
     "MANUAL",
 ]);
@@ -20,7 +22,7 @@ export const PositionCloseReasonSchema = z.enum([
 export const OpenPositionSchema = z.object({
     id: z.string().min(1, "L'identifiant de la position est requis"),
     conditionId: z.string().min(1, "L'identifiant de condition est requis"),
-    assetAddress: EthereumAddressSchema,
+    assetAddress: AssetIdentifierSchema,
     marketSlug: z.string().min(1, "Le slug du marché est requis"),
     eventSlug: z.string().optional(),
     marketQuestion: z.string().min(1, "La question du marché est requise"),
@@ -40,6 +42,7 @@ export const OpenPositionSchema = z.object({
     unrealizedPnlUsdc: z.number(),
     unrealizedPnlPercent: z.number(),
     targetAddress: EthereumAddressSchema,
+    isDryRun: z.boolean().optional(),
     openedAt: UnixTimestampSchema,
     updatedAt: UnixTimestampSchema,
 });
@@ -47,8 +50,19 @@ export const OpenPositionSchema = z.object({
 export const PositionExitOrderSchema = z.object({
     positionId: z.string().min(1, "L'identifiant de position est requis"),
     conditionId: z.string().min(1, "L'identifiant de condition est requis"),
-    assetAddress: EthereumAddressSchema,
+    assetAddress: AssetIdentifierSchema,
     sharesToSell: PositiveNumberSchema,
     reason: z.enum(["TARGET_SELL", "EMERGENCY", "MANUAL"]),
     targetSoldRatio: RatioPercentSchema,
+});
+
+export const ClosePositionInputSchema = z.object({
+    positionId: z.string().min(1).optional(),
+    assetAddress: AssetIdentifierSchema.optional(),
+    closeReason: PositionCloseReasonSchema,
+    winningOutcome: z.string().trim().min(1).optional(),
+    payoutPricePerShare: NonNegativeNumberSchema.max(1).optional(),
+    endDate: z.string().optional(),
+    settledPayoutUsdc: NonNegativeNumberSchema.optional(),
+    closedAt: UnixTimestampSchema.optional(),
 });
