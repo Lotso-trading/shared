@@ -88,9 +88,13 @@ jobs:
 
           deno task build:npm --version "${RELEASE_VERSION}"
 
-          cd npm
-          npm publish
-          cd ..
+          if npm view "@lotso-trading/shared@${RELEASE_VERSION}" version --registry=https://npm.pkg.github.com >/dev/null 2>&1; then
+            echo "ℹ️ Package @lotso-trading/shared@${RELEASE_VERSION} already exists, skipping npm publish."
+          else
+            cd npm
+            npm publish
+            cd ..
+          fi
 
           gh release create "$TAG" \
             --title "$TAG" \
