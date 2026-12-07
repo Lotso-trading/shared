@@ -6,7 +6,7 @@ import {
     RatioPercentSchema,
     UnixTimestampSchema,
 } from "./common.schema.ts";
-import { SizingModeSchema } from "./risk.schema.ts";
+import { MinTradeBehaviorSchema, SellExitStrategySchema, SizingModeSchema } from "./risk.schema.ts";
 
 const targetMinPriceValidator = z
     .number()
@@ -22,6 +22,77 @@ const targetWeightValidator = z
     .number()
     .min(0.01, "Le multiplicateur doit être d'au moins 0.01x")
     .max(10.0, "Le multiplicateur ne peut pas dépasser 10x");
+
+const targetBalancePercentValidator = z
+    .number()
+    .min(0.001, "Le pourcentage de solde par trade doit être d'au moins 0.1% (0.001)")
+    .max(0.2, "Le pourcentage de solde par trade ne peut pas dépasser 20% (0.20) par sécurité");
+
+const targetWhaleProportionValidator = z
+    .number()
+    .min(0.1, "La proportion de la baleine doit être d'au moins 0.1%")
+    .max(1000, "La proportion de la baleine ne peut pas dépasser 1000%");
+
+const targetMaxSlippageValidator = z
+    .number()
+    .min(0.1, "Le slippage maximum doit être d'au moins 0.1%")
+    .max(25.0, "Le slippage maximum ne peut pas dépasser 25.0%");
+
+const targetBuyCooldownValidator = z
+    .number()
+    .int("Le cooldown doit être un nombre entier de secondes")
+    .min(0, "Le cooldown ne peut pas être négatif")
+    .max(86400, "Le cooldown ne peut pas dépasser 24h (86400 secondes)");
+
+const targetSellExitPercentValidator = z
+    .number()
+    .min(1, "Le pourcentage de sortie doit être d'au moins 1%")
+    .max(100, "Le pourcentage de sortie ne peut pas dépasser 100%");
+
+function isValidHttpUrl(value: string): boolean {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+        return false;
+    }
+}
+
+const OptionalTargetDiscordWebhookUrlSchema = z
+    .string()
+    .trim()
+    .max(2048, "L'URL ne peut pas dépasser 2048 caractères")
+    .refine((val) => val === "" || isValidHttpUrl(val), "URL webhook Discord HTTP/HTTPS invalide")
+    .nullable()
+    .optional();
+
+const targetNotificationConfigFields = {
+    webEnabled: z.boolean(),
+    discordEnabled: z.boolean(),
+    notifyOnBuy: z.boolean(),
+    notifyOnSell: z.boolean(),
+    notifyOnReject: z.boolean(),
+    notifyOnClose: z.boolean(),
+    hasCustomDiscordWebhook: z.boolean().optional(),
+    discordWebhookUrl: OptionalTargetDiscordWebhookUrlSchema,
+};
+
+export const TargetNotificationConfigSchema = z.object({
+    webEnabled: targetNotificationConfigFields.webEnabled.default(true),
+    discordEnabled: targetNotificationConfigFields.discordEnabled.default(true),
+    notifyOnBuy: targetNotificationConfigFields.notifyOnBuy.default(true),
+    notifyOnSell: targetNotificationConfigFields.notifyOnSell.default(true),
+    notifyOnReject: targetNotificationConfigFields.notifyOnReject.default(false),
+    notifyOnClose: targetNotificationConfigFields.notifyOnClose.default(true),
+    hasCustomDiscordWebhook: targetNotificationConfigFields.hasCustomDiscordWebhook,
+    discordWebhookUrl: targetNotificationConfigFields.discordWebhookUrl,
+});
+
+export const UpdateTargetNotificationConfigInputSchema = z
+    .object(targetNotificationConfigFields)
+    .partial();
+
+export const DEFAULT_TARGET_NOTIFICATION_CONFIG = TargetNotificationConfigSchema.parse({});
 
 function hasValidPriceBounds(data: {
     minPrice?: number | null;
@@ -48,12 +119,25 @@ export const AddTargetInputSchema = z
         maxUsdcPerTrade: PositiveNumberSchema.optional(),
         weightMultiplier: targetWeightValidator.default(1.0),
         sizingModeOverride: SizingModeSchema.optional(),
+        balancePercentPerTrade: targetBalancePercentValidator.optional(),
         fixedAmountUsdc: PositiveNumberSchema.optional(),
+        whaleProportionPercent: targetWhaleProportionValidator.optional(),
+        maxSlippagePercent: targetMaxSlippageValidator.optional(),
+        rejectWhenOrderbookUnavailable: z.boolean().optional(),
         maxExposureUsdc: NonNegativeNumberSchema.optional(),
+        minTradeSizeUsdc: NonNegativeNumberSchema.optional(),
+        minTradeBehavior: MinTradeBehaviorSchema.optional(),
         minWhaleTradeUsdc: NonNegativeNumberSchema.optional(),
+        buyCooldownSeconds: targetBuyCooldownValidator.optional(),
+        allowMarketAccumulation: z.boolean().optional(),
         copySellOrders: z.boolean().optional(),
+        sellExitStrategy: SellExitStrategySchema.optional(),
+        sellExitPercent: targetSellExitPercentValidator.optional(),
+        autoRedeemEnabled: z.boolean().optional(),
         minPrice: targetMinPriceValidator.optional(),
         maxPrice: targetMaxPriceValidator.optional(),
+        simulationMode: z.boolean().default(false),
+        notifications: TargetNotificationConfigSchema.optional(),
     })
     .refine(hasValidPriceBounds, {
         message: "La cote minimale de la cible doit être strictement inférieure à sa cote maximale",
@@ -69,12 +153,25 @@ export const UpdateTargetInputSchema = z
         maxUsdcPerTrade: PositiveNumberSchema.nullable().optional(),
         weightMultiplier: targetWeightValidator.optional(),
         sizingModeOverride: SizingModeSchema.nullable().optional(),
+        balancePercentPerTrade: targetBalancePercentValidator.nullable().optional(),
         fixedAmountUsdc: PositiveNumberSchema.nullable().optional(),
+        whaleProportionPercent: targetWhaleProportionValidator.nullable().optional(),
+        maxSlippagePercent: targetMaxSlippageValidator.nullable().optional(),
+        rejectWhenOrderbookUnavailable: z.boolean().nullable().optional(),
         maxExposureUsdc: NonNegativeNumberSchema.nullable().optional(),
+        minTradeSizeUsdc: NonNegativeNumberSchema.nullable().optional(),
+        minTradeBehavior: MinTradeBehaviorSchema.nullable().optional(),
         minWhaleTradeUsdc: NonNegativeNumberSchema.nullable().optional(),
+        buyCooldownSeconds: targetBuyCooldownValidator.nullable().optional(),
+        allowMarketAccumulation: z.boolean().nullable().optional(),
         copySellOrders: z.boolean().nullable().optional(),
+        sellExitStrategy: SellExitStrategySchema.nullable().optional(),
+        sellExitPercent: targetSellExitPercentValidator.nullable().optional(),
+        autoRedeemEnabled: z.boolean().nullable().optional(),
         minPrice: targetMinPriceValidator.nullable().optional(),
         maxPrice: targetMaxPriceValidator.nullable().optional(),
+        simulationMode: z.boolean().optional(),
+        notifications: UpdateTargetNotificationConfigInputSchema.nullable().optional(),
     })
     .refine(hasValidPriceBounds, {
         message: "La cote minimale de la cible doit être strictement inférieure à sa cote maximale",
@@ -100,12 +197,25 @@ export const TargetTraderSchema = z.object({
     maxUsdcPerTrade: PositiveNumberSchema.optional(),
     weightMultiplier: z.number().positive(),
     sizingModeOverride: SizingModeSchema.optional(),
+    balancePercentPerTrade: targetBalancePercentValidator.optional(),
     fixedAmountUsdc: PositiveNumberSchema.optional(),
+    whaleProportionPercent: targetWhaleProportionValidator.optional(),
+    maxSlippagePercent: targetMaxSlippageValidator.optional(),
+    rejectWhenOrderbookUnavailable: z.boolean().optional(),
     maxExposureUsdc: NonNegativeNumberSchema.optional(),
+    minTradeSizeUsdc: NonNegativeNumberSchema.optional(),
+    minTradeBehavior: MinTradeBehaviorSchema.optional(),
     minWhaleTradeUsdc: NonNegativeNumberSchema.optional(),
+    buyCooldownSeconds: targetBuyCooldownValidator.optional(),
+    allowMarketAccumulation: z.boolean().optional(),
     copySellOrders: z.boolean().optional(),
+    sellExitStrategy: SellExitStrategySchema.optional(),
+    sellExitPercent: targetSellExitPercentValidator.optional(),
+    autoRedeemEnabled: z.boolean().optional(),
     minPrice: targetMinPriceValidator.optional(),
     maxPrice: targetMaxPriceValidator.optional(),
+    simulationMode: z.boolean().optional(),
+    notifications: TargetNotificationConfigSchema.optional(),
     stats: TargetTraderStatsSchema,
     createdAt: UnixTimestampSchema,
     updatedAt: UnixTimestampSchema,

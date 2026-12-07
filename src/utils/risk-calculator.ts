@@ -1,5 +1,6 @@
-import type { MinTradeBehavior, RiskConfig, SizingMode } from "../types/risk.ts";
-import type { TargetTrader } from "../types/target.ts";
+import { DEFAULT_TARGET_NOTIFICATION_CONFIG } from "../schemas/target.schema.ts";
+import type { MinTradeBehavior, RiskConfig, SellExitStrategy, SizingMode } from "../types/risk.ts";
+import type { TargetNotificationConfig, TargetTrader } from "../types/target.ts";
 import type { RejectionCategory } from "../types/trade.ts";
 
 export interface BotBudgetBreakdown {
@@ -21,10 +22,22 @@ export interface EffectiveTargetRules {
     readonly maxCapPerTradeUsdc: number;
     readonly maxExposurePerTargetUsdc: number;
     readonly minWhaleTradeUsdc: number;
+    readonly maxSlippagePercent: number;
+    readonly rejectWhenOrderbookUnavailable: boolean;
+    readonly minTradeSizeUsdc: number;
+    readonly minTradeBehavior: MinTradeBehavior;
+    readonly buyCooldownSeconds: number;
+    readonly allowMarketAccumulation: boolean;
     readonly copySellOrders: boolean;
+    readonly sellExitStrategy: SellExitStrategy;
+    readonly sellExitPercent: number;
+    readonly autoRedeemEnabled: boolean;
     readonly minPrice: number;
     readonly maxPrice: number;
     readonly isPriceRangeInvalid: boolean;
+    readonly simulationMode: boolean;
+    readonly isSimulationMode: boolean;
+    readonly notifications: TargetNotificationConfig;
 }
 
 export interface OrderSizingSimulationInput {
@@ -168,6 +181,26 @@ export function computeBotBudgetBreakdown(params: {
     };
 }
 
+function resolveEffectiveNotifications(
+    notif?: Partial<TargetNotificationConfig> | null
+): TargetNotificationConfig {
+    const trimmedWebhook =
+        typeof notif?.discordWebhookUrl === "string" ? notif.discordWebhookUrl.trim() : undefined;
+    const nonEmptyWebhook =
+        trimmedWebhook && trimmedWebhook.length > 0 ? trimmedWebhook : undefined;
+
+    return {
+        webEnabled: notif?.webEnabled ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.webEnabled,
+        discordEnabled: notif?.discordEnabled ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.discordEnabled,
+        notifyOnBuy: notif?.notifyOnBuy ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnBuy,
+        notifyOnSell: notif?.notifyOnSell ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnSell,
+        notifyOnReject: notif?.notifyOnReject ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnReject,
+        notifyOnClose: notif?.notifyOnClose ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnClose,
+        hasCustomDiscordWebhook: Boolean(nonEmptyWebhook || notif?.hasCustomDiscordWebhook),
+        ...(nonEmptyWebhook ? { discordWebhookUrl: nonEmptyWebhook } : {}),
+    };
+}
+
 /**
  * Fusionne la configuration globale et les surcharges éventuelles d'une baleine cible.
  */
@@ -182,31 +215,52 @@ export function resolveEffectiveTargetRules(
         target?.maxUsdcPerTrade !== undefined && target.maxUsdcPerTrade > 0
             ? Math.min(globalMaxCap, target.maxUsdcPerTrade)
             : globalMaxCap;
+    const simulationMode = Boolean(target?.simulationMode);
+    const isSimulationMode = Boolean(config.dryRun) || simulationMode;
 
     return {
         sizingMode: target?.sizingModeOverride ?? config.sizingMode ?? "PERCENT_BALANCE",
-        balancePercentPerTrade: Number(config.balancePercentPerTrade ?? 0.03),
+        balancePercentPerTrade: Number(
+            target?.balancePercentPerTrade ?? config.balancePercentPerTrade ?? 0.03
+        ),
         fixedTradeAmountUsdc: Number(
             target?.fixedAmountUsdc ?? config.fixedTradeAmountUsdc ?? 10.0
         ),
-        whaleProportionPercent: Number(config.whaleProportionPercent ?? 10.0),
+        whaleProportionPercent: Number(
+            target?.whaleProportionPercent ?? config.whaleProportionPercent ?? 10.0
+        ),
         weightMultiplier: Math.max(0.01, Number(target?.weightMultiplier ?? 1.0)),
         maxCapPerTradeUsdc: targetMaxCap,
-        maxExposurePerTargetUsdc:
-            target?.maxExposureUsdc !== undefined
-                ? Number(target.maxExposureUsdc)
-                : Number(config.maxExposurePerTargetUsdc ?? 300.0),
-        minWhaleTradeUsdc:
-            target?.minWhaleTradeUsdc !== undefined
-                ? Number(target.minWhaleTradeUsdc)
-                : Number(config.minWhaleTradeUsdc ?? 0),
-        copySellOrders:
-            target?.copySellOrders !== undefined
-                ? Boolean(target.copySellOrders)
-                : Boolean(config.copySellOrders),
+        maxExposurePerTargetUsdc: Number(
+            target?.maxExposureUsdc ?? config.maxExposurePerTargetUsdc ?? 300.0
+        ),
+        minWhaleTradeUsdc: Number(target?.minWhaleTradeUsdc ?? config.minWhaleTradeUsdc ?? 0),
+        maxSlippagePercent: Number(target?.maxSlippagePercent ?? config.maxSlippagePercent ?? 2.0),
+        rejectWhenOrderbookUnavailable: Boolean(
+            target?.rejectWhenOrderbookUnavailable ?? config.rejectWhenOrderbookUnavailable ?? false
+        ),
+        minTradeSizeUsdc: Math.max(
+            0,
+            Number(target?.minTradeSizeUsdc ?? config.minTradeSizeUsdc ?? 2.0)
+        ),
+        minTradeBehavior: target?.minTradeBehavior ?? config.minTradeBehavior ?? "CLAMP_TO_MIN",
+        buyCooldownSeconds: Math.max(
+            0,
+            Number(target?.buyCooldownSeconds ?? config.buyCooldownSeconds ?? 60)
+        ),
+        allowMarketAccumulation: Boolean(
+            target?.allowMarketAccumulation ?? config.allowMarketAccumulation ?? true
+        ),
+        copySellOrders: Boolean(target?.copySellOrders ?? config.copySellOrders),
+        sellExitStrategy: target?.sellExitStrategy ?? config.sellExitStrategy ?? "FULL_EXIT",
+        sellExitPercent: Number(target?.sellExitPercent ?? config.sellExitPercent ?? 100),
+        autoRedeemEnabled: Boolean(target?.autoRedeemEnabled ?? config.autoRedeemEnabled ?? true),
         minPrice,
         maxPrice,
         isPriceRangeInvalid: minPrice >= maxPrice,
+        simulationMode,
+        isSimulationMode,
+        notifications: resolveEffectiveNotifications(target?.notifications),
     };
 }
 
@@ -304,7 +358,7 @@ export function simulateOrderDecision(
         return rejectSimulation(rules, steps, "MAX_POSITIONS_OUVERTES_ATTEINT", reason);
     }
 
-    if (config.allowMarketAccumulation === false && hasExistingMarket) {
+    if (rules.allowMarketAccumulation === false && hasExistingMarket) {
         const reason =
             "ACCUMULATION_MARCHE_DESACTIVEE (Une position est déjà ouverte sur ce marché)";
         steps.push({ label: "1. Accumulation marché", detail: reason, status: "reject" });
@@ -318,7 +372,7 @@ export function simulateOrderDecision(
         return rejectSimulation(rules, steps, "TRADE_BALEINE_TROP_PETIT", reason);
     }
 
-    const cooldownSeconds = Math.max(0, Number(config.buyCooldownSeconds ?? 60));
+    const cooldownSeconds = Math.max(0, rules.buyCooldownSeconds);
     if (
         cooldownSeconds > 0 &&
         input.secondsSinceLastMarketBuy !== undefined &&
@@ -390,8 +444,8 @@ export function simulateOrderDecision(
         status: "pass",
     });
 
-    const minTradeSize = Math.max(0, Number(config.minTradeSizeUsdc ?? 2.0));
-    const minBehavior: MinTradeBehavior = config.minTradeBehavior ?? "CLAMP_TO_MIN";
+    const minTradeSize = Math.max(0, rules.minTradeSizeUsdc);
+    const minBehavior: MinTradeBehavior = rules.minTradeBehavior;
     let afterMinFloor = raw;
     let limitingFactor: OrderLimitingFactor = "NONE";
 
@@ -692,13 +746,9 @@ export function estimateIntendedOrderUsdc(
             : Math.max(effectiveBalance, referenceCapital);
 
     const { raw } = computeRawSizing(rules, sizingBalance, input.whaleTradeUsdc);
-    const minTradeSize = Math.max(0, Number(config.minTradeSizeUsdc ?? 2.0));
+    const minTradeSize = Math.max(0, rules.minTradeSizeUsdc);
     let sized = raw;
-    if (
-        minTradeSize > 0 &&
-        sized < minTradeSize &&
-        (config.minTradeBehavior ?? "CLAMP_TO_MIN") !== "SKIP"
-    ) {
+    if (minTradeSize > 0 && sized < minTradeSize && rules.minTradeBehavior !== "SKIP") {
         sized = minTradeSize;
     }
 
