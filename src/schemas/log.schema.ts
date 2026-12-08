@@ -41,17 +41,27 @@ export const CreateBotLogsBatchInputSchema = z.object({
         .max(100, "Maximum 100 logs par lot"),
 });
 
-export const SystemLogsQuerySchema = z.object({
-    page: z.coerce.number().int().min(1, "La page doit être >= 1").default(1),
-    limit: z.coerce.number().int().min(1).max(100, "La limite maximale est de 100").default(20),
-    level: SystemLogLevelSchema.optional(),
-    source: SystemLogSourceSchema.optional(),
-    category: z.string().trim().min(1).max(100).optional(),
-    search: z.string().trim().max(120).optional(),
-    since: z.coerce.number().int().min(0).optional(),
-    until: z.coerce.number().int().min(0).optional(),
-    targetAddress: EthereumAddressSchema.optional(),
-});
+const OptionalTimestampQuerySchema = z.preprocess(
+    (val) => (typeof val === "string" && val.trim() === "" ? undefined : val),
+    z.coerce.number().int().min(0).optional()
+);
+
+export const SystemLogsQuerySchema = z
+    .object({
+        page: z.coerce.number().int().min(1, "La page doit être >= 1").default(1),
+        limit: z.coerce.number().int().min(1).max(100, "La limite maximale est de 100").default(20),
+        level: SystemLogLevelSchema.optional(),
+        source: SystemLogSourceSchema.optional(),
+        category: z.string().trim().min(1).max(100).optional(),
+        search: z.string().trim().max(120).optional(),
+        since: OptionalTimestampQuerySchema,
+        until: OptionalTimestampQuerySchema,
+        targetAddress: EthereumAddressSchema.optional(),
+    })
+    .refine(
+        (q) => q.since === undefined || q.until === undefined || q.since <= q.until,
+        "La date de début doit être antérieure ou égale à la date de fin"
+    );
 
 export const SystemLogStats24hSchema = z.object({
     total: z.number().int().min(0),

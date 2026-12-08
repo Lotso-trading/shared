@@ -188,6 +188,10 @@ function resolveEffectiveNotifications(
         typeof notif?.discordWebhookUrl === "string" ? notif.discordWebhookUrl.trim() : undefined;
     const nonEmptyWebhook =
         trimmedWebhook && trimmedWebhook.length > 0 ? trimmedWebhook : undefined;
+    const hasCustomDiscordWebhook =
+        notif?.discordWebhookUrl !== undefined
+            ? Boolean(nonEmptyWebhook)
+            : Boolean(notif?.hasCustomDiscordWebhook);
 
     return {
         webEnabled: notif?.webEnabled ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.webEnabled,
@@ -196,7 +200,7 @@ function resolveEffectiveNotifications(
         notifyOnSell: notif?.notifyOnSell ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnSell,
         notifyOnReject: notif?.notifyOnReject ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnReject,
         notifyOnClose: notif?.notifyOnClose ?? DEFAULT_TARGET_NOTIFICATION_CONFIG.notifyOnClose,
-        hasCustomDiscordWebhook: Boolean(nonEmptyWebhook || notif?.hasCustomDiscordWebhook),
+        hasCustomDiscordWebhook,
         ...(nonEmptyWebhook ? { discordWebhookUrl: nonEmptyWebhook } : {}),
     };
 }

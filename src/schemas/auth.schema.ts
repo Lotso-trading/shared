@@ -177,6 +177,7 @@ export const UserSessionInfoSchema = z.object({
 export const AuthSessionStatusSchema = z.object({
     authenticated: z.boolean(),
     setupRequired: z.boolean().optional(),
+    twoFactorSetupRequired: z.boolean().optional(),
     role: z.literal("dashboard").optional(),
     userRole: UserRoleSchema.nullable().optional(),
     sessionId: z.string().min(1).nullable().optional(),

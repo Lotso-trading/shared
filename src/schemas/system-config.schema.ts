@@ -43,7 +43,13 @@ const OptionalPrivateKeyInputSchema = z
     .nullable()
     .optional();
 
-const OptionalAddressInputSchema = EthereumAddressSchema.or(z.literal("")).nullable().optional();
+const OptionalAddressInputSchema = z
+    .preprocess(
+        (val) => (typeof val === "string" ? val.trim() : val),
+        EthereumAddressSchema.or(z.literal(""))
+    )
+    .nullable()
+    .optional();
 
 export const PolymarketSignatureTypeSchema = z.union([z.literal(0), z.literal(1), z.literal(2)]);
 

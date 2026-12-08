@@ -3,25 +3,34 @@ import {
     AuthSessionStatusSchema,
     BotRuntimeSecretsConfigSchema,
     ChangePasswordInputSchema,
+    ConfirmTwoFactorInputSchema,
     CreateBotLogInputSchema,
     CreateBotLogsBatchInputSchema,
     CreateUserInputSchema,
+    DEFAULT_RISK_CONFIG,
+    DEFAULT_TARGET_NOTIFICATION_CONFIG,
+    DisableTwoFactorInputSchema,
     LoginInputSchema,
     NotificationPreferencesSchema,
     PublicSystemConfigViewSchema,
+    resolveEffectiveTargetRules,
     SetupAdminInputSchema,
     StrongPasswordSchema,
     SystemConfigUpdateInputSchema,
     SystemLogEntrySchema,
     SystemLogLevelSchema,
     SystemLogSourceSchema,
+    SystemLogStats24hSchema,
     SystemLogsQuerySchema,
+    UpdateNotificationPreferencesInputSchema,
+    UpdateProfileInputSchema,
     UpdateUserInputSchema,
     UserProfileSchema,
     UserRoleSchema,
     UserSessionInfoSchema,
     VerifyTwoFactorInputSchema,
     WebNotificationSchema,
+    WebNotificationsListResponseSchema,
     WebNotificationsQuerySchema,
 } from "../src/index.ts";
 
@@ -331,4 +340,142 @@ Deno.test("SystemConfigUpdateInputSchema & SystemLogs & WebNotification - valide
     assertEquals(notifQuery.limit, 20);
     assertEquals(WebNotificationsQuerySchema.parse({ unreadOnly: "true" }).unreadOnly, true);
     assertEquals(WebNotificationsQuerySchema.safeParse({ unreadOnly: "maybe" }).success, false);
+});
+
+Deno.test("Final Fix Wave - validation des schémas et utilitaires corrigés", () => {
+    // 1. SystemLogsQuerySchema : "" / espaces -> undefined + cohérence since <= until
+    const logsEmptyBounds = SystemLogsQuerySchema.parse({ since: "   ", until: "" });
+    assertEquals(logsEmptyBounds.since, undefined);
+    assertEquals(logsEmptyBounds.until, undefined);
+
+    const logsZeroBound = SystemLogsQuerySchema.parse({ since: "0", until: "100" });
+    assertEquals(logsZeroBound.since, 0);
+    assertEquals(logsZeroBound.until, 100);
+
+    const logsEqualBounds = SystemLogsQuerySchema.safeParse({ since: "500", until: "500" });
+    assertEquals(logsEqualBounds.success, true);
+
+    const logsInvalidBounds = SystemLogsQuerySchema.safeParse({ since: "2000", until: "1000" });
+    assertEquals(logsInvalidBounds.success, false);
+
+    // 2. OptionalAddressInputSchema : trim des espaces -> "" ou adresse normalisée
+    const clearedAddr = SystemConfigUpdateInputSchema.parse({
+        polymarketFunderAddress: "   ",
+        ctfExchangeAddress: "  0x4bFb41d5B3570DeFd03C39a9A4D8dE6Bd8B8982E  ",
+    });
+    assertEquals(clearedAddr.polymarketFunderAddress, "");
+    assertEquals(clearedAddr.ctfExchangeAddress, "0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e");
+
+    // 3. AuthSessionStatusSchema : twoFactorSetupRequired
+    const sessionWith2faPrompt = AuthSessionStatusSchema.parse({
+        authenticated: true,
+        userRole: "ADMIN",
+        twoFactorSetupRequired: true,
+    });
+    assertEquals(sessionWith2faPrompt.twoFactorSetupRequired, true);
+
+    // 4. resolveEffectiveNotifications : effacement du drapeau hasCustomDiscordWebhook sur "" / null
+    const clearedNotifRules = resolveEffectiveTargetRules(DEFAULT_RISK_CONFIG, {
+        notifications: {
+            ...DEFAULT_TARGET_NOTIFICATION_CONFIG,
+            hasCustomDiscordWebhook: true,
+            discordWebhookUrl: "",
+        },
+    });
+    assertEquals(clearedNotifRules.notifications.hasCustomDiscordWebhook, false);
+    assertEquals(clearedNotifRules.notifications.discordWebhookUrl, undefined);
+
+    const clearedNotifNull = resolveEffectiveTargetRules(DEFAULT_RISK_CONFIG, {
+        notifications: {
+            ...DEFAULT_TARGET_NOTIFICATION_CONFIG,
+            hasCustomDiscordWebhook: true,
+            discordWebhookUrl: null,
+        },
+    });
+    assertEquals(clearedNotifNull.notifications.hasCustomDiscordWebhook, false);
+
+    const preservedNotifRules = resolveEffectiveTargetRules(DEFAULT_RISK_CONFIG, {
+        notifications: {
+            ...DEFAULT_TARGET_NOTIFICATION_CONFIG,
+            hasCustomDiscordWebhook: true,
+        },
+    });
+    assertEquals(preservedNotifRules.notifications.hasCustomDiscordWebhook, true);
+
+    // 5. Schémas compagnons (profil, 2FA, préférences, stats logs, liste notifications)
+    const profileUpdate = UpdateProfileInputSchema.parse({
+        displayName: "  Opérateur Principal  ",
+        email: "Op@Lotso.local",
+    });
+    assertEquals(profileUpdate.displayName, "Opérateur Principal");
+    assertEquals(profileUpdate.email, "op@lotso.local");
+    assertEquals(UpdateProfileInputSchema.safeParse({ displayName: "   " }).success, false);
+
+    assertEquals(ConfirmTwoFactorInputSchema.parse({ code: "123456" }).code, "123456");
+    assertEquals(ConfirmTwoFactorInputSchema.safeParse({ code: "12" }).success, false);
+
+    assertEquals(
+        DisableTwoFactorInputSchema.safeParse({ password: "secret", code: "654321" }).success,
+        true
+    );
+    assertEquals(
+        DisableTwoFactorInputSchema.safeParse({ password: "", code: "654321" }).success,
+        false
+    );
+
+    const notifPrefsPatch = UpdateNotificationPreferencesInputSchema.parse({
+        browserPushEnabled: true,
+        dailySummaryHourUtc: 18,
+    });
+    assertEquals(notifPrefsPatch.browserPushEnabled, true);
+    assertEquals(notifPrefsPatch.dailySummaryHourUtc, 18);
+    assertEquals(
+        UpdateNotificationPreferencesInputSchema.safeParse({ dailySummaryHourUtc: 24 }).success,
+        false
+    );
+
+    assertEquals(
+        SystemLogStats24hSchema.safeParse({
+            total: 10,
+            debugCount: 2,
+            infoCount: 5,
+            warnCount: 2,
+            errorCount: 1,
+            criticalCount: 0,
+        }).success,
+        true
+    );
+    assertEquals(
+        SystemLogStats24hSchema.safeParse({
+            total: -1,
+            debugCount: 0,
+            infoCount: 0,
+            warnCount: 0,
+            errorCount: 0,
+            criticalCount: 0,
+        }).success,
+        false
+    );
+
+    assertEquals(
+        WebNotificationsListResponseSchema.safeParse({
+            items: [
+                {
+                    id: "n1",
+                    category: "SECURITY",
+                    severity: "warning",
+                    title: "2FA requis",
+                    body: "Activez la 2FA",
+                    isRead: false,
+                    createdAt: Date.now(),
+                },
+            ],
+            total: 1,
+            unreadCount: 1,
+            page: 1,
+            limit: 20,
+            totalPages: 1,
+        }).success,
+        true
+    );
 });
