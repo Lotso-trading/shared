@@ -1,3 +1,15 @@
+## [1.2.0](https://github.com/Lotso-trading/shared/compare/v1.1.0...v1.2.0) (2026-12-08)
+
+### ✨ Features
+
+* **shared:** add V2 auth, RBAC, system config, notifications and logs schemas ([e3dd61a](https://github.com/Lotso-trading/shared/commit/e3dd61ae24ec0c575a7bea2fec47f73bb1f26e5c))
+* **shared:** support per-whale independent trading, slippage, simu and notification rules ([0e6e645](https://github.com/Lotso-trading/shared/commit/0e6e6458dbb2e0281c7d7176985716833755bc70))
+* **version:** enhance build version formatting to omit zero builds ([e5eea7c](https://github.com/Lotso-trading/shared/commit/e5eea7c6329cf5b710020032bada4e4054bd5c24))
+
+### 🐛 Bug Fixes
+
+* **shared:** address final whole-branch review findings ([6cf904e](https://github.com/Lotso-trading/shared/commit/6cf904e13b432ed440c82ef479f994e553424821))
+
 ## [1.1.0](https://github.com/Lotso-trading/shared/compare/v1.0.0...v1.1.0) (2026-12-06)
 
 ### ✨ Features
