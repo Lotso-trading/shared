@@ -272,6 +272,13 @@ export function simulateOrderDecision(
     const { config } = input;
     const rules = resolveEffectiveTargetRules(config, input.target);
     const steps: OrderSimulationStep[] = [];
+    const pushStep = (
+        title: string,
+        detail: string,
+        status: OrderSimulationStep["status"]
+    ): void => {
+        steps.push({ label: `${steps.length + 1}. ${title}`, detail, status });
+    };
     const effectiveBalance = Math.max(0, Number(input.effectiveBalanceUsdc || 0));
     const minReserve = Math.max(0, Number(config.minCashReserveUsdc ?? 5.0));
     const currentMarketExposure = Math.max(0, Number(input.currentMarketExposureUsdc ?? 0));
@@ -284,13 +291,13 @@ export function simulateOrderDecision(
     // 1. Bot actif & garde-fous globaux
     if (!config.isBotRunning) {
         const reason = "BOT_EN_PAUSE (La copie automatique est actuellement mise en pause)";
-        steps.push({ label: "1. État du bot", detail: reason, status: "reject" });
+        pushStep("État du bot", reason, "reject");
         return rejectSimulation(rules, steps, "BOT_EN_PAUSE", reason);
     }
 
     if (dailyLossLimit > 0 && dailyRealizedPnl <= -dailyLossLimit) {
         const reason = `PERTE_MAX_JOURNALIERE_ATTEINTE (PnL du jour: ${dailyRealizedPnl.toFixed(2)} USDC <= -${dailyLossLimit.toFixed(2)} USDC)`;
-        steps.push({ label: "1. Perte max du jour", detail: reason, status: "reject" });
+        pushStep("Perte max du jour", reason, "reject");
         return rejectSimulation(rules, steps, "PERTE_MAX_JOURNALIERE_ATTEINTE", reason);
     }
 
@@ -300,21 +307,21 @@ export function simulateOrderDecision(
         openPositionsCount >= config.maxOpenPositions
     ) {
         const reason = `MAX_POSITIONS_OUVERTES_ATTEINT (${openPositionsCount} / ${config.maxOpenPositions} positions max)`;
-        steps.push({ label: "1. Positions max", detail: reason, status: "reject" });
+        pushStep("Positions max", reason, "reject");
         return rejectSimulation(rules, steps, "MAX_POSITIONS_OUVERTES_ATTEINT", reason);
     }
 
     if (config.allowMarketAccumulation === false && hasExistingMarket) {
         const reason =
             "ACCUMULATION_MARCHE_DESACTIVEE (Une position est déjà ouverte sur ce marché)";
-        steps.push({ label: "1. Accumulation marché", detail: reason, status: "reject" });
+        pushStep("Accumulation marché", reason, "reject");
         return rejectSimulation(rules, steps, "ACCUMULATION_MARCHE_DESACTIVEE", reason);
     }
 
     // 2. Filtre taille min de la baleine & cooldown
     if (rules.minWhaleTradeUsdc > 0 && input.whaleTradeUsdc < rules.minWhaleTradeUsdc) {
         const reason = `TRADE_BALEINE_TROP_PETIT (Mise baleine: ${input.whaleTradeUsdc.toFixed(2)} USDC < Min: ${rules.minWhaleTradeUsdc.toFixed(2)} USDC)`;
-        steps.push({ label: "2. Filtre mise baleine", detail: reason, status: "reject" });
+        pushStep("Filtre mise baleine", reason, "reject");
         return rejectSimulation(rules, steps, "TRADE_BALEINE_TROP_PETIT", reason);
     }
 
@@ -326,69 +333,65 @@ export function simulateOrderDecision(
         input.secondsSinceLastMarketBuy < cooldownSeconds
     ) {
         const reason = `COOLDOWN_ANTI_RAFALE (Achat déjà répliqué sur ce marché il y a ${Math.round(input.secondsSinceLastMarketBuy)}s < ${cooldownSeconds}s)`;
-        steps.push({ label: "2. Cooldown marché", detail: reason, status: "reject" });
+        pushStep("Cooldown marché", reason, "reject");
         return rejectSimulation(rules, steps, "COOLDOWN_ANTI_RAFALE", reason);
     }
 
     // 3. Cotes min / max
     if (rules.isPriceRangeInvalid) {
         const reason = `BORNES_COTES_INVALIDES (Min ${rules.minPrice.toFixed(2)} >= Max ${rules.maxPrice.toFixed(2)})`;
-        steps.push({ label: "3. Plage de cotes", detail: reason, status: "reject" });
+        pushStep("Plage de cotes", reason, "reject");
         return rejectSimulation(rules, steps, "BORNES_COTES_INVALIDES", reason);
     }
 
     if (input.marketPrice < rules.minPrice) {
         const reason = `COTE_TROP_FAIBLE (Cote: ${input.marketPrice.toFixed(3)} < Min: ${rules.minPrice.toFixed(3)})`;
-        steps.push({ label: "3. Plage de cotes", detail: reason, status: "reject" });
+        pushStep("Plage de cotes", reason, "reject");
         return rejectSimulation(rules, steps, "COTE_TROP_FAIBLE", reason);
     }
 
     if (input.marketPrice > rules.maxPrice) {
         const reason = `COTE_TROP_ELEVEE (Cote: ${input.marketPrice.toFixed(3)} > Max: ${rules.maxPrice.toFixed(3)})`;
-        steps.push({ label: "3. Plage de cotes", detail: reason, status: "reject" });
+        pushStep("Plage de cotes", reason, "reject");
         return rejectSimulation(rules, steps, "COTE_TROP_ELEVEE", reason);
     }
 
-    steps.push({
-        label: "1. Filtres préalables",
-        detail: `Cote ${input.marketPrice.toFixed(2)} OK (${rules.minPrice.toFixed(2)}–${rules.maxPrice.toFixed(2)}), mise baleine $${input.whaleTradeUsdc.toFixed(2)} OK`,
-        status: "pass",
-    });
+    pushStep(
+        "Filtres préalables",
+        `Cote ${input.marketPrice.toFixed(2)} OK (${rules.minPrice.toFixed(2)}–${rules.maxPrice.toFixed(2)}), mise baleine $${input.whaleTradeUsdc.toFixed(2)} OK`,
+        "pass"
+    );
 
     // 4. Budget disponible & réserve
     if (effectiveBalance <= minReserve) {
         const reason = `SOLDE_INSUFFISANT (Cash utilisable: ${effectiveBalance.toFixed(2)} USDC <= Réserve min: ${minReserve.toFixed(2)} USDC)`;
-        steps.push({ label: "2. Budget & réserve", detail: reason, status: "reject" });
+        pushStep("Budget & réserve", reason, "reject");
         return rejectSimulation(rules, steps, "SOLDE_INSUFFISANT", reason);
     }
-    steps.push({
-        label: "2. Budget utilisable",
-        detail: `$${effectiveBalance.toFixed(2)} disponibles (réserve min $${minReserve.toFixed(2)})`,
-        status: "pass",
-    });
+    pushStep(
+        "Budget utilisable",
+        `$${effectiveBalance.toFixed(2)} disponibles (réserve min $${minReserve.toFixed(2)})`,
+        "pass"
+    );
 
     // 5. Expositions restantes marché & baleine
     const maxMarketExp = Math.max(0, Number(config.maxExposurePerMarketUsdc ?? 150.0));
     if (maxMarketExp > 0 && currentMarketExposure >= maxMarketExp) {
         const reason = `EXPOSITION_MAX_MARCHE_ATTEINTE (Déjà investi: ${currentMarketExposure.toFixed(2)} USDC >= Plafond: ${maxMarketExp.toFixed(2)} USDC)`;
-        steps.push({ label: "3. Plafond marché", detail: reason, status: "reject" });
+        pushStep("Plafond marché", reason, "reject");
         return rejectSimulation(rules, steps, "EXPOSITION_MAX_MARCHE_ATTEINTE", reason);
     }
 
     const maxTargetExp = Math.max(0, rules.maxExposurePerTargetUsdc);
     if (maxTargetExp > 0 && currentTargetExposure >= maxTargetExp) {
         const reason = `EXPOSITION_MAX_BALEINE_ATTEINTE (Déjà alloué: ${currentTargetExposure.toFixed(2)} USDC >= Plafond: ${maxTargetExp.toFixed(2)} USDC)`;
-        steps.push({ label: "3. Plafond baleine", detail: reason, status: "reject" });
+        pushStep("Plafond baleine", reason, "reject");
         return rejectSimulation(rules, steps, "EXPOSITION_MAX_BALEINE_ATTEINTE", reason);
     }
 
     // 6. Calcul brut & règle plancher minimum
     const { raw, formulaLabel } = computeRawSizing(rules, effectiveBalance, input.whaleTradeUsdc);
-    steps.push({
-        label: "3. Calcul brut",
-        detail: formulaLabel,
-        status: "pass",
-    });
+    pushStep("Calcul brut", formulaLabel, "pass");
 
     const minTradeSize = Math.max(0, Number(config.minTradeSizeUsdc ?? 2.0));
     const minBehavior: MinTradeBehavior = config.minTradeBehavior ?? "CLAMP_TO_MIN";
@@ -398,17 +401,17 @@ export function simulateOrderDecision(
     if (minTradeSize > 0 && raw < minTradeSize) {
         if (minBehavior === "SKIP") {
             const reason = `TAILLE_SOUS_MINIMUM (Calculé: ${raw.toFixed(2)} USDC < Plancher: ${minTradeSize.toFixed(2)} USDC — mode Ignorer)`;
-            steps.push({ label: "4. Plancher minimum", detail: reason, status: "reject" });
+            pushStep("Plancher minimum", reason, "reject");
             return rejectSimulation(rules, steps, "TAILLE_SOUS_MINIMUM", reason, raw, raw);
         }
         if (effectiveBalance >= minTradeSize) {
             afterMinFloor = minTradeSize;
             limitingFactor = "MIN_FLOOR";
-            steps.push({
-                label: "4. Plancher minimum",
-                detail: `Calcul ($${raw.toFixed(2)}) remonté au plancher de $${minTradeSize.toFixed(2)}`,
-                status: "cap",
-            });
+            pushStep(
+                "Plancher minimum",
+                `Calcul ($${raw.toFixed(2)}) remonté au plancher de $${minTradeSize.toFixed(2)}`,
+                "cap"
+            );
         }
     }
 
@@ -450,22 +453,14 @@ export function simulateOrderDecision(
     const finalOrderUsdc = Math.floor(capped * 100) / 100;
     if (finalOrderUsdc < 1.0) {
         const reason = `SOLDE_INSUFFISANT (Taille calculée ${finalOrderUsdc.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
-        steps.push({ label: "5. Plafonds & minimum Polymarket", detail: reason, status: "reject" });
+        pushStep("Plafonds & minimum Polymarket", reason, "reject");
         return rejectSimulation(rules, steps, "SOLDE_INSUFFISANT", reason, raw, afterMinFloor);
     }
 
     if (limitingFactor !== "NONE" && limitingFactor !== "MIN_FLOOR") {
-        steps.push({
-            label: "5. Plafond appliqué",
-            detail: `Ajusté à $${finalOrderUsdc.toFixed(2)} (${limitingFactor})`,
-            status: "cap",
-        });
+        pushStep("Plafond appliqué", `Ajusté à $${finalOrderUsdc.toFixed(2)} (${limitingFactor})`, "cap");
     } else {
-        steps.push({
-            label: "5. Plafonds",
-            detail: `Aucun plafond atteint -> $${finalOrderUsdc.toFixed(2)}`,
-            status: "pass",
-        });
+        pushStep("Plafonds", `Aucun plafond atteint -> $${finalOrderUsdc.toFixed(2)}`, "pass");
     }
 
     const estimatedShares =
