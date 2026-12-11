@@ -646,13 +646,16 @@ Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de 
     });
     assertEquals(clampSim.accepted, true);
     assertEquals(clampSim.finalOrderUsdc, 2);
-    assertEquals(clampSim.steps.map((s) => s.label), [
-        "1. Filtres préalables",
-        "2. Budget utilisable",
-        "3. Calcul brut",
-        "4. Plancher minimum",
-        "5. Plafonds",
-    ]);
+    assertEquals(
+        clampSim.steps.map((s) => s.label),
+        [
+            "1. Filtres préalables",
+            "2. Budget utilisable",
+            "3. Calcul brut",
+            "4. Plancher minimum",
+            "5. Plafonds",
+        ]
+    );
 
     // 4b. Sans plancher minimum (0$) -> 4 étapes séquentielles sans saut 3 -> 5
     const noFloorSim = simulateOrderDecision({
@@ -668,12 +671,10 @@ Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de 
     });
     assertEquals(noFloorSim.accepted, true);
     assertEquals(noFloorSim.finalOrderUsdc, 1.36);
-    assertEquals(noFloorSim.steps.map((s) => s.label), [
-        "1. Filtres préalables",
-        "2. Budget utilisable",
-        "3. Calcul brut",
-        "4. Plafonds",
-    ]);
+    assertEquals(
+        noFloorSim.steps.map((s) => s.label),
+        ["1. Filtres préalables", "2. Budget utilisable", "3. Calcul brut", "4. Plafonds"]
+    );
 
     // 5. Détecteur de cohérence + fusion des règles cible
     const issues = validateRiskConfigCoherence({

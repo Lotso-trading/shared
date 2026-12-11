@@ -458,7 +458,11 @@ export function simulateOrderDecision(
     }
 
     if (limitingFactor !== "NONE" && limitingFactor !== "MIN_FLOOR") {
-        pushStep("Plafond appliqué", `Ajusté à $${finalOrderUsdc.toFixed(2)} (${limitingFactor})`, "cap");
+        pushStep(
+            "Plafond appliqué",
+            `Ajusté à $${finalOrderUsdc.toFixed(2)} (${limitingFactor})`,
+            "cap"
+        );
     } else {
         pushStep("Plafonds", `Aucun plafond atteint -> $${finalOrderUsdc.toFixed(2)}`, "pass");
     }
