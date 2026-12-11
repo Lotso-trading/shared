@@ -632,7 +632,7 @@ Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de 
     assertEquals(skipSim.accepted, false);
     assertEquals(skipSim.rejectionCode, "TAILLE_SOUS_MINIMUM");
 
-    // 4. Mode CLAMP_TO_MIN sous le minimum -> remonte à 2.00$
+    // 4. Mode CLAMP_TO_MIN sous le minimum -> remonte à 2.00$ (5 étapes séquentielles)
     const clampSim = simulateOrderDecision({
         config: {
             ...DEFAULT_RISK_CONFIG,
@@ -646,6 +646,35 @@ Deno.test("simulateOrderDecision & validateRiskConfigCoherence - gère modes de 
     });
     assertEquals(clampSim.accepted, true);
     assertEquals(clampSim.finalOrderUsdc, 2);
+    assertEquals(
+        clampSim.steps.map((s) => s.label),
+        [
+            "1. Filtres préalables",
+            "2. Budget utilisable",
+            "3. Calcul brut",
+            "4. Plancher minimum",
+            "5. Plafonds",
+        ]
+    );
+
+    // 4b. Sans plancher minimum (0$) -> 4 étapes séquentielles sans saut 3 -> 5
+    const noFloorSim = simulateOrderDecision({
+        config: {
+            ...DEFAULT_RISK_CONFIG,
+            balancePercentPerTrade: 0.1,
+            minCashReserveUsdc: 2,
+            minTradeSizeUsdc: 0,
+        },
+        effectiveBalanceUsdc: 13.64,
+        whaleTradeUsdc: 250,
+        marketPrice: 0.45,
+    });
+    assertEquals(noFloorSim.accepted, true);
+    assertEquals(noFloorSim.finalOrderUsdc, 1.36);
+    assertEquals(
+        noFloorSim.steps.map((s) => s.label),
+        ["1. Filtres préalables", "2. Budget utilisable", "3. Calcul brut", "4. Plafonds"]
+    );
 
     // 5. Détecteur de cohérence + fusion des règles cible
     const issues = validateRiskConfigCoherence({
