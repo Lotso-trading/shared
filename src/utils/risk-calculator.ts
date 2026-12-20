@@ -1,7 +1,30 @@
+import { hasOverlappingSizeTiers } from "../schemas/risk.schema.ts";
 import { DEFAULT_TARGET_NOTIFICATION_CONFIG } from "../schemas/target.schema.ts";
-import type { MinTradeBehavior, RiskConfig, SellExitStrategy, SizingMode } from "../types/risk.ts";
+import type {
+    MinTradeBehavior,
+    OrderExecutionType,
+    RiskConfig,
+    SellExitStrategy,
+    SizeMultiplierTier,
+    SizingMode,
+} from "../types/risk.ts";
 import type { TargetNotificationConfig, TargetTrader } from "../types/target.ts";
 import type { RejectionCategory } from "../types/trade.ts";
+
+export const DEFAULT_MAX_NEGATIVE_SLIPPAGE_PERCENT = 5;
+const MS_PER_DAY = 86_400_000;
+const SLIPPAGE_EPSILON = 1e-9;
+
+export type HorizonCheckResult =
+    { readonly isValid: true } | { readonly isValid: false; readonly reason: string };
+
+export type NegativeSlippageCheckResult =
+    | { readonly isValid: true }
+    | {
+          readonly isValid: false;
+          readonly observedSlippagePercent: number;
+          readonly reason: string;
+      };
 
 export interface BotBudgetBreakdown {
     readonly effectiveBaseCapitalUsdc: number;
@@ -24,6 +47,26 @@ export interface EffectiveTargetRules {
     readonly minWhaleTradeUsdc: number;
     readonly maxSlippagePercent: number;
     readonly rejectWhenOrderbookUnavailable: boolean;
+    readonly maxNegativeSlippagePercent: number;
+    readonly maxResolutionDays: number;
+    readonly maxSignalAgeSeconds: number;
+    readonly maxSpreadPoints: number;
+    readonly minOrderbookLiquidityPercent: number;
+    readonly maxConsecutiveTargetFailures: number;
+    readonly targetFailureCooldownMinutes: number;
+    readonly adaptiveMinPercent: number;
+    readonly adaptiveMaxPercent: number;
+    readonly adaptiveThresholdUsdc: number;
+    readonly sizeTiers: readonly SizeMultiplierTier[];
+    readonly orderExecutionType: OrderExecutionType;
+    readonly makerPostOnly: boolean;
+    readonly makerPriceOffsetTicks: number;
+    readonly makerRestTimeoutSeconds: number;
+    readonly takeProfitPercent: number;
+    readonly stopLossPercent: number;
+    readonly trailingStopPercent: number;
+    readonly maxHoldHours: number;
+    readonly autoScoringExcluded: boolean;
     readonly minTradeSizeUsdc: number;
     readonly minTradeBehavior: MinTradeBehavior;
     readonly buyCooldownSeconds: number;
@@ -52,6 +95,8 @@ export interface OrderSizingSimulationInput {
     readonly hasExistingPositionOnMarket?: boolean;
     readonly dailyRealizedPnlUsdc?: number;
     readonly secondsSinceLastMarketBuy?: number | null;
+    readonly consecutiveWins?: number;
+    readonly consecutiveLosses?: number;
 }
 
 export type OrderLimitingFactor =
@@ -208,6 +253,128 @@ function resolveEffectiveNotifications(
 /**
  * Fusionne la configuration globale et les surcharges éventuelles d'une baleine cible.
  */
+export function resolveEffectiveMaxResolutionDays(
+    riskConfig: RiskConfig,
+    target?:
+        | (Omit<Partial<TargetTrader>, "maxResolutionDays"> & {
+              maxResolutionDays?: number | null;
+          })
+        | null
+): number {
+    const raw =
+        target?.maxResolutionDays !== undefined && target.maxResolutionDays !== null
+            ? target.maxResolutionDays
+            : (riskConfig.maxResolutionDays ?? 0);
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+/**
+ * Évalue si la date de résolution d'un marché respecte la fenêtre maximale configurée.
+ */
+export function evaluateResolutionHorizon(
+    endDate: string | undefined,
+    maxResolutionDays: number,
+    nowMs = Date.now()
+): HorizonCheckResult {
+    if (maxResolutionDays <= 0 || !endDate) {
+        return { isValid: true };
+    }
+    const endMs = Date.parse(endDate);
+    if (!Number.isFinite(endMs)) {
+        return { isValid: true };
+    }
+    const daysRemaining = (endMs - nowMs) / MS_PER_DAY;
+    if (daysRemaining > maxResolutionDays) {
+        return {
+            isValid: false,
+            reason: `HORIZON_TROP_LOINTAIN (Fin dans ${daysRemaining.toFixed(1)}j > Max: ${maxResolutionDays}j [${endDate.slice(0, 10)}])`,
+        };
+    }
+    return { isValid: true };
+}
+
+/**
+ * Résout la tolérance maximale de slippage négatif (%) sur un BUY pour une cible donnée.
+ * Une valeur >= 100 désactive ce garde-fou (prix Polymarket bornés à [0, 1]).
+ */
+export function resolveEffectiveMaxNegativeSlippagePercent(
+    riskConfig: RiskConfig,
+    target?:
+        | (Omit<Partial<TargetTrader>, "maxNegativeSlippagePercent"> & {
+              maxNegativeSlippagePercent?: number | null;
+          })
+        | null
+): number {
+    const raw =
+        target?.maxNegativeSlippagePercent !== undefined &&
+        target.maxNegativeSlippagePercent !== null
+            ? target.maxNegativeSlippagePercent
+            : (riskConfig.maxNegativeSlippagePercent ?? DEFAULT_MAX_NEGATIVE_SLIPPAGE_PERCENT);
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num < 0) {
+        return DEFAULT_MAX_NEGATIVE_SLIPPAGE_PERCENT;
+    }
+    return Math.min(100, num);
+}
+
+/**
+ * Garde-fou anti-couteau qui tombe (falling knife) sur un BUY :
+ * rejette si le meilleur prix actuel est tombé trop fortement sous le prix d'entrée de la baleine.
+ */
+export function evaluateBuyNegativeSlippage(
+    currentMarketPrice: number,
+    referencePrice: number,
+    maxNegativeSlippagePercent: number
+): NegativeSlippageCheckResult {
+    if (
+        !Number.isFinite(currentMarketPrice) ||
+        !Number.isFinite(referencePrice) ||
+        referencePrice <= 0 ||
+        !Number.isFinite(maxNegativeSlippagePercent) ||
+        maxNegativeSlippagePercent < 0 ||
+        maxNegativeSlippagePercent >= 100
+    ) {
+        return { isValid: true };
+    }
+
+    const slippagePercent = ((currentMarketPrice - referencePrice) / referencePrice) * 100;
+    if (slippagePercent < -maxNegativeSlippagePercent - SLIPPAGE_EPSILON) {
+        return {
+            isValid: false,
+            observedSlippagePercent: slippagePercent,
+            reason: `SLIPPAGE_EXCESSIF_NEGATIF (Slippage: ${slippagePercent.toFixed(2)}% < Min: -${maxNegativeSlippagePercent.toFixed(2)}%)`,
+        };
+    }
+
+    return { isValid: true };
+}
+
+/**
+ * Filtre les positions encore comptabilisées dans l'exposition active en libérant celles expirées
+ * depuis plus de `releaseMinutes` après leur `endDate`.
+ */
+export function filterActiveExposurePositions<T extends { endDate?: string }>(
+    positions: readonly T[],
+    releaseMinutes: number,
+    nowMs = Date.now()
+): T[] {
+    const normalizedMinutes = Number(releaseMinutes);
+    if (!Number.isFinite(normalizedMinutes) || normalizedMinutes <= 0) {
+        return [...positions];
+    }
+    const releaseMs = normalizedMinutes * 60_000;
+    return positions.filter((pos) => {
+        if (!pos.endDate) return true;
+        const endMs = Date.parse(pos.endDate);
+        if (!Number.isFinite(endMs)) return true;
+        return endMs + releaseMs >= nowMs;
+    });
+}
+
+/**
+ * Fusionne la configuration globale et les surcharges éventuelles d'une baleine cible.
+ */
 export function resolveEffectiveTargetRules(
     config: RiskConfig,
     target?: Partial<TargetTrader> | null
@@ -221,6 +388,19 @@ export function resolveEffectiveTargetRules(
             : globalMaxCap;
     const simulationMode = Boolean(target?.simulationMode);
     const isSimulationMode = Boolean(config.dryRun) || simulationMode;
+    const adaptiveMinPercent = Math.max(
+        0.1,
+        Number(target?.adaptiveMinPercent ?? config.adaptiveMinPercent ?? 5.0)
+    );
+    const rawAdaptiveMax = Math.max(
+        0.1,
+        Number(target?.adaptiveMaxPercent ?? config.adaptiveMaxPercent ?? 20.0)
+    );
+    const adaptiveMaxPercent = Math.max(adaptiveMinPercent, rawAdaptiveMax);
+    const adaptiveThresholdUsdc = Math.max(
+        1,
+        Number(target?.adaptiveThresholdUsdc ?? config.adaptiveThresholdUsdc ?? 250.0)
+    );
 
     return {
         sizingMode: target?.sizingModeOverride ?? config.sizingMode ?? "PERCENT_BALANCE",
@@ -243,6 +423,57 @@ export function resolveEffectiveTargetRules(
         rejectWhenOrderbookUnavailable: Boolean(
             target?.rejectWhenOrderbookUnavailable ?? config.rejectWhenOrderbookUnavailable ?? false
         ),
+        maxNegativeSlippagePercent: resolveEffectiveMaxNegativeSlippagePercent(config, target),
+        maxResolutionDays: resolveEffectiveMaxResolutionDays(config, target),
+        maxSignalAgeSeconds: Math.max(
+            0,
+            Number(target?.maxSignalAgeSeconds ?? config.maxSignalAgeSeconds ?? 0)
+        ),
+        maxSpreadPoints: Math.max(
+            0,
+            Number(target?.maxSpreadPoints ?? config.maxSpreadPoints ?? 0)
+        ),
+        minOrderbookLiquidityPercent: Math.max(
+            0,
+            Number(target?.minOrderbookLiquidityPercent ?? config.minOrderbookLiquidityPercent ?? 0)
+        ),
+        maxConsecutiveTargetFailures: Math.max(
+            0,
+            Number(target?.maxConsecutiveTargetFailures ?? config.maxConsecutiveTargetFailures ?? 3)
+        ),
+        targetFailureCooldownMinutes: Math.max(
+            1,
+            Number(
+                target?.targetFailureCooldownMinutes ?? config.targetFailureCooldownMinutes ?? 30
+            )
+        ),
+        adaptiveMinPercent,
+        adaptiveMaxPercent,
+        adaptiveThresholdUsdc,
+        sizeTiers: target?.sizeTiers ?? config.sizeTiers ?? [],
+        orderExecutionType: target?.orderExecutionType ?? config.orderExecutionType ?? "FAK",
+        makerPostOnly: Boolean(target?.makerPostOnly ?? config.makerPostOnly ?? true),
+        makerPriceOffsetTicks: Math.trunc(
+            Number(target?.makerPriceOffsetTicks ?? config.makerPriceOffsetTicks ?? 0)
+        ),
+        makerRestTimeoutSeconds: Math.max(
+            0,
+            Number(target?.makerRestTimeoutSeconds ?? config.makerRestTimeoutSeconds ?? 30)
+        ),
+        takeProfitPercent: Math.max(
+            0,
+            Number(target?.takeProfitPercent ?? config.takeProfitPercent ?? 0)
+        ),
+        stopLossPercent: Math.max(
+            0,
+            Number(target?.stopLossPercent ?? config.stopLossPercent ?? 0)
+        ),
+        trailingStopPercent: Math.max(
+            0,
+            Number(target?.trailingStopPercent ?? config.trailingStopPercent ?? 0)
+        ),
+        maxHoldHours: Math.max(0, Number(target?.maxHoldHours ?? config.maxHoldHours ?? 0)),
+        autoScoringExcluded: Boolean(target?.autoScoringExcluded ?? false),
         minTradeSizeUsdc: Math.max(
             0,
             Number(target?.minTradeSizeUsdc ?? config.minTradeSizeUsdc ?? 2.0)
@@ -290,33 +521,112 @@ function rejectSimulation(
     };
 }
 
+export function computeAdaptivePercent(
+    whaleTradeUsdc: number,
+    minPercent: number,
+    maxPercent: number,
+    thresholdUsdc: number
+): number {
+    const safeTrade = Math.max(0, Number(whaleTradeUsdc || 0));
+    const safeMin = Math.max(0.1, Number(minPercent || 0.1));
+    const safeMax = Math.max(safeMin, Number(maxPercent || safeMin));
+    const safeThreshold = Math.max(1e-9, Number(thresholdUsdc || 1));
+    const ratio = Math.min(1, safeTrade / safeThreshold);
+    return safeMax + (safeMin - safeMax) * ratio;
+}
+
+export function resolveSizeTierMultiplier(
+    whaleTradeUsdc: number,
+    tiers: readonly SizeMultiplierTier[]
+): number {
+    if (!tiers || tiers.length === 0) return 1;
+    const safeTrade = Math.max(0, Number(whaleTradeUsdc || 0));
+    const match = tiers.find(
+        (t) => safeTrade >= t.minUsdc && (t.maxUsdc === null || safeTrade < t.maxUsdc)
+    );
+    return match ? Math.max(0.01, match.multiplier) : 1;
+}
+
+export function computeDynamicSizingMultiplier(
+    config: RiskConfig,
+    streaks?: { consecutiveWins?: number; consecutiveLosses?: number }
+): { readonly multiplier: number; readonly detail: string | null } {
+    if (!config.dynamicSizingEnabled) {
+        return { multiplier: 1, detail: null };
+    }
+    const minMult = Math.max(0.1, Math.min(1, Number(config.dynamicMinMultiplier ?? 0.4)));
+    const maxMult = Math.max(1, Number(config.dynamicMaxMultiplier ?? 1.5));
+    const losses = Math.max(0, Math.trunc(Number(streaks?.consecutiveLosses ?? 0)));
+    const wins = Math.max(0, Math.trunc(Number(streaks?.consecutiveWins ?? 0)));
+    const lossGrace = Math.max(0, Number(config.lossGraceCount ?? 2));
+    const winGrace = Math.max(0, Number(config.winGraceCount ?? 3));
+
+    if (losses > lossGrace) {
+        const steps = losses - lossGrace;
+        const reduction = (Number(config.lossReductionPercent ?? 20) / 100) * steps;
+        const mult = Math.max(minMult, Math.min(maxMult, 1 - reduction));
+        return {
+            multiplier: mult,
+            detail: `${losses} pertes consécutives (grâce ${lossGrace}) -> ×${mult.toFixed(2)}`,
+        };
+    }
+
+    if (wins > winGrace) {
+        const maxSteps = Math.max(0, Number(config.maxWinBoostSteps ?? 5));
+        const steps = Math.min(maxSteps, wins - winGrace);
+        const boost = (Number(config.winBoostPercent ?? 10) / 100) * steps;
+        const mult = Math.max(minMult, Math.min(maxMult, 1 + boost));
+        return {
+            multiplier: mult,
+            detail: `${wins} gains consécutifs (grâce ${winGrace}) -> ×${mult.toFixed(2)}`,
+        };
+    }
+
+    return { multiplier: 1, detail: "Série dans la zone neutre -> ×1.00" };
+}
+
 function computeRawSizing(
+    config: RiskConfig,
     rules: EffectiveTargetRules,
     effectiveBalanceUsdc: number,
-    whaleTradeUsdc: number
+    whaleTradeUsdc: number,
+    streaks?: { consecutiveWins?: number; consecutiveLosses?: number }
 ): { raw: number; formulaLabel: string } {
+    let baseAmount = 0;
+    let baseLabel = "";
+
     if (rules.sizingMode === "FIXED_USDC") {
-        const raw = rules.fixedTradeAmountUsdc * rules.weightMultiplier;
-        return {
-            raw,
-            formulaLabel: `Montant fixe $${rules.fixedTradeAmountUsdc.toFixed(2)} × ${rules.weightMultiplier.toFixed(2)}x = $${raw.toFixed(2)}`,
-        };
-    }
-
-    if (rules.sizingMode === "PROPORTIONAL_TO_WHALE") {
+        baseAmount = rules.fixedTradeAmountUsdc;
+        baseLabel = `Montant fixe $${rules.fixedTradeAmountUsdc.toFixed(2)}`;
+    } else if (rules.sizingMode === "PROPORTIONAL_TO_WHALE") {
         const rate = rules.whaleProportionPercent / 100;
-        const raw = Math.max(0, whaleTradeUsdc) * rate * rules.weightMultiplier;
-        return {
-            raw,
-            formulaLabel: `${rules.whaleProportionPercent.toFixed(1)}% de $${whaleTradeUsdc.toFixed(2)} × ${rules.weightMultiplier.toFixed(2)}x = $${raw.toFixed(2)}`,
-        };
+        baseAmount = Math.max(0, whaleTradeUsdc) * rate;
+        baseLabel = `${rules.whaleProportionPercent.toFixed(1)}% de $${whaleTradeUsdc.toFixed(2)}`;
+    } else if (rules.sizingMode === "ADAPTIVE") {
+        const pct = computeAdaptivePercent(
+            whaleTradeUsdc,
+            rules.adaptiveMinPercent,
+            rules.adaptiveMaxPercent,
+            rules.adaptiveThresholdUsdc
+        );
+        baseAmount = Math.max(0, whaleTradeUsdc) * (pct / 100);
+        baseLabel = `Adaptatif ${pct.toFixed(2)}% de $${whaleTradeUsdc.toFixed(2)}`;
+    } else {
+        baseAmount = Math.max(0, effectiveBalanceUsdc) * rules.balancePercentPerTrade;
+        baseLabel = `${(rules.balancePercentPerTrade * 100).toFixed(1)}% de $${effectiveBalanceUsdc.toFixed(2)}`;
     }
 
-    const raw =
-        Math.max(0, effectiveBalanceUsdc) * rules.balancePercentPerTrade * rules.weightMultiplier;
+    const tierMultiplier = resolveSizeTierMultiplier(whaleTradeUsdc, rules.sizeTiers);
+    const dynamic = computeDynamicSizingMultiplier(config, streaks);
+    const raw = baseAmount * rules.weightMultiplier * tierMultiplier * dynamic.multiplier;
+
+    const modifiers: string[] = [`${rules.weightMultiplier.toFixed(2)}x`];
+    if (tierMultiplier !== 1) modifiers.push(`palier ×${tierMultiplier.toFixed(2)}`);
+    if (dynamic.multiplier !== 1) modifiers.push(`série ×${dynamic.multiplier.toFixed(2)}`);
+
     return {
         raw,
-        formulaLabel: `${(rules.balancePercentPerTrade * 100).toFixed(1)}% de $${effectiveBalanceUsdc.toFixed(2)} × ${rules.weightMultiplier.toFixed(2)}x = $${raw.toFixed(2)}`,
+        formulaLabel: `${baseLabel} × ${modifiers.join(" × ")} = $${raw.toFixed(2)}`,
     };
 }
 
@@ -448,7 +758,16 @@ export function simulateOrderDecision(
     }
 
     // 6. Calcul brut & règle plancher minimum
-    const { raw, formulaLabel } = computeRawSizing(rules, effectiveBalance, input.whaleTradeUsdc);
+    const { raw, formulaLabel } = computeRawSizing(
+        config,
+        rules,
+        effectiveBalance,
+        input.whaleTradeUsdc,
+        {
+            consecutiveWins: input.consecutiveWins,
+            consecutiveLosses: input.consecutiveLosses,
+        }
+    );
     pushStep("Calcul brut", formulaLabel, "pass");
 
     const minTradeSize = Math.max(0, rules.minTradeSizeUsdc);
@@ -659,6 +978,24 @@ export function validateRiskConfigCoherence(
         });
     }
 
+    if (config.adaptiveMinPercent > config.adaptiveMaxPercent) {
+        issues.push({
+            level: "error",
+            code: "INVALID_ADAPTIVE_BOUNDS",
+            message: `Le minimum adaptatif (${config.adaptiveMinPercent.toFixed(1)}%) ne peut pas dépasser le maximum (${config.adaptiveMaxPercent.toFixed(1)}%).`,
+            fields: ["adaptiveMinPercent", "adaptiveMaxPercent"],
+        });
+    }
+
+    if (hasOverlappingSizeTiers(config.sizeTiers)) {
+        issues.push({
+            level: "error",
+            code: "OVERLAPPING_SIZE_TIERS",
+            message: "Les paliers de sizing (sizeTiers) se chevauchent.",
+            fields: ["sizeTiers"],
+        });
+    }
+
     return issues;
 }
 
@@ -666,6 +1003,10 @@ const CAPITAL_BALANCE_CODES = ["SOLDE_INSUFFISANT", "PERTE_MAX_JOURNALIERE_ATTEI
 const SLIPPAGE_CODES = [
     "SLIPPAGE_EXCESSIF",
     "SLIPPAGE_VENTE_EXCESSIF",
+    "SLIPPAGE_EXCESSIF_NEGATIF",
+    "SPREAD_EXCESSIF",
+    "SPREAD_TROP_LARGE",
+    "LIQUIDITE_INSUFFISANTE_SOUS_SLIPPAGE",
     "PRIX_CARNET_INDISPONIBLE",
 ] as const;
 const RISK_LIMIT_CODES = [
@@ -677,6 +1018,9 @@ const RISK_LIMIT_CODES = [
     "TRADE_BALEINE_TROP_PETIT",
     "CLOB_REJECTION",
     "CLOB_ERROR",
+    "HORIZON_TROP_LOINTAIN",
+    "LIQUIDITE_CARNET_INSUFFISANTE",
+    "CIRCUIT_BREAKER_BALEINE",
 ] as const;
 const COOLDOWN_PRICE_CODES = [
     "COOLDOWN_ANTI_RAFALE",
@@ -686,6 +1030,7 @@ const COOLDOWN_PRICE_CODES = [
     "BOT_EN_PAUSE",
     "COMBO_PARLAY_NON_SUPPORTE",
     "CONDITION_ID_INVALIDE",
+    "SIGNAL_TROP_ANCIEN",
 ] as const;
 
 /**
@@ -748,7 +1093,7 @@ export function estimateIntendedOrderUsdc(
             ? effectiveBalance
             : Math.max(effectiveBalance, referenceCapital);
 
-    const { raw } = computeRawSizing(rules, sizingBalance, input.whaleTradeUsdc);
+    const { raw } = computeRawSizing(config, rules, sizingBalance, input.whaleTradeUsdc);
     const minTradeSize = Math.max(0, rules.minTradeSizeUsdc);
     let sized = raw;
     if (minTradeSize > 0 && sized < minTradeSize && rules.minTradeBehavior !== "SKIP") {

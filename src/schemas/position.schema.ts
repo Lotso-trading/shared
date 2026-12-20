@@ -17,6 +17,10 @@ export const PositionCloseReasonSchema = z.enum([
     "RESOLVED_CANCELLED",
     "WHALE_SELL",
     "MANUAL",
+    "TAKE_PROFIT",
+    "STOP_LOSS",
+    "TRAILING_STOP",
+    "MAX_HOLD",
 ]);
 
 export const OpenPositionSchema = z.object({
@@ -41,6 +45,8 @@ export const OpenPositionSchema = z.object({
     currentMarketValueUsdc: NonNegativeNumberSchema,
     unrealizedPnlUsdc: z.number(),
     unrealizedPnlPercent: z.number(),
+    peakMarketPrice: NonNegativeNumberSchema.max(1).optional(),
+    peakMarketPriceAt: UnixTimestampSchema.optional(),
     targetAddress: EthereumAddressSchema,
     isDryRun: z.boolean().optional(),
     openedAt: UnixTimestampSchema,

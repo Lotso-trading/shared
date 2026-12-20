@@ -6,7 +6,28 @@ import {
     RatioPercentSchema,
     UnixTimestampSchema,
 } from "./common.schema.ts";
-import { MinTradeBehaviorSchema, SellExitStrategySchema, SizingModeSchema } from "./risk.schema.ts";
+import {
+    adaptivePercentValidator,
+    hasValidAdaptiveBounds,
+    MinTradeBehaviorSchema,
+    makerPriceOffsetTicksValidator,
+    makerRestTimeoutSecondsValidator,
+    maxConsecutiveTargetFailuresValidator,
+    maxHoldHoursValidator,
+    maxNegativeSlippagePercentValidator,
+    maxResolutionDaysValidator,
+    maxSignalAgeSecondsValidator,
+    maxSpreadPointsValidator,
+    minOrderbookLiquidityPercentValidator,
+    OrderExecutionTypeSchema,
+    SellExitStrategySchema,
+    SizingModeSchema,
+    sizeTiersArraySchema,
+    stopLossPercentValidator,
+    takeProfitPercentValidator,
+    targetFailureCooldownMinutesValidator,
+    trailingStopPercentValidator,
+} from "./risk.schema.ts";
 
 const targetMinPriceValidator = z
     .number()
@@ -94,6 +115,45 @@ export const UpdateTargetNotificationConfigInputSchema = z
 
 export const DEFAULT_TARGET_NOTIFICATION_CONFIG = TargetNotificationConfigSchema.parse({});
 
+export const TargetCircuitBreakerModeStateSchema = z.object({
+    consecutiveFailures: z.number().int().min(0).default(0),
+    pausedUntil: UnixTimestampSchema.optional(),
+    lastFailureReason: z.string().optional(),
+    lastFailureAt: UnixTimestampSchema.optional(),
+    autoPaused: z.boolean().default(false),
+});
+
+export const TargetCircuitBreakerStateSchema = z.object({
+    live: TargetCircuitBreakerModeStateSchema.default(() =>
+        TargetCircuitBreakerModeStateSchema.parse({})
+    ),
+    dryRun: TargetCircuitBreakerModeStateSchema.default(() =>
+        TargetCircuitBreakerModeStateSchema.parse({})
+    ),
+});
+
+export const WhaleScoringVerdictSchema = z.enum([
+    "ELIGIBLE",
+    "WATCH",
+    "UNDERPERFORMING",
+    "INSUFFICIENT_DATA",
+]);
+
+export const TargetScoringSnapshotSchema = z.object({
+    score: z.number().min(0).max(100),
+    verdict: WhaleScoringVerdictSchema,
+    evaluatedTrades: z.number().int().min(0),
+    winRatePercent: z.number().min(0).max(100),
+    realizedPnlUsdc: z.number(),
+    profitFactor: z.number().min(0),
+    maxDrawdownPercent: z.number().min(0).max(100),
+    sharpeRatio: z.number(),
+    consistencyPercent: z.number().min(0).max(100),
+    maxSingleTradeSharePercent: z.number().min(0).max(100),
+    failureReasons: z.array(z.string()),
+    evaluatedAt: UnixTimestampSchema,
+});
+
 function hasValidPriceBounds(data: {
     minPrice?: number | null;
     maxPrice?: number | null;
@@ -124,6 +184,25 @@ export const AddTargetInputSchema = z
         whaleProportionPercent: targetWhaleProportionValidator.optional(),
         maxSlippagePercent: targetMaxSlippageValidator.optional(),
         rejectWhenOrderbookUnavailable: z.boolean().optional(),
+        maxNegativeSlippagePercent: maxNegativeSlippagePercentValidator.optional(),
+        maxResolutionDays: maxResolutionDaysValidator.optional(),
+        maxSignalAgeSeconds: maxSignalAgeSecondsValidator.optional(),
+        maxSpreadPoints: maxSpreadPointsValidator.optional(),
+        minOrderbookLiquidityPercent: minOrderbookLiquidityPercentValidator.optional(),
+        maxConsecutiveTargetFailures: maxConsecutiveTargetFailuresValidator.optional(),
+        targetFailureCooldownMinutes: targetFailureCooldownMinutesValidator.optional(),
+        adaptiveMinPercent: adaptivePercentValidator.optional(),
+        adaptiveMaxPercent: adaptivePercentValidator.optional(),
+        adaptiveThresholdUsdc: PositiveNumberSchema.optional(),
+        sizeTiers: sizeTiersArraySchema.optional(),
+        orderExecutionType: OrderExecutionTypeSchema.optional(),
+        makerPostOnly: z.boolean().optional(),
+        makerPriceOffsetTicks: makerPriceOffsetTicksValidator.optional(),
+        makerRestTimeoutSeconds: makerRestTimeoutSecondsValidator.optional(),
+        takeProfitPercent: takeProfitPercentValidator.optional(),
+        stopLossPercent: stopLossPercentValidator.optional(),
+        trailingStopPercent: trailingStopPercentValidator.optional(),
+        maxHoldHours: maxHoldHoursValidator.optional(),
         maxExposureUsdc: NonNegativeNumberSchema.optional(),
         minTradeSizeUsdc: NonNegativeNumberSchema.optional(),
         minTradeBehavior: MinTradeBehaviorSchema.optional(),
@@ -134,6 +213,7 @@ export const AddTargetInputSchema = z
         sellExitStrategy: SellExitStrategySchema.optional(),
         sellExitPercent: targetSellExitPercentValidator.optional(),
         autoRedeemEnabled: z.boolean().optional(),
+        autoScoringExcluded: z.boolean().default(false),
         minPrice: targetMinPriceValidator.optional(),
         maxPrice: targetMaxPriceValidator.optional(),
         simulationMode: z.boolean().default(false),
@@ -142,6 +222,10 @@ export const AddTargetInputSchema = z
     .refine(hasValidPriceBounds, {
         message: "La cote minimale de la cible doit être strictement inférieure à sa cote maximale",
         path: ["minPrice"],
+    })
+    .refine(hasValidAdaptiveBounds, {
+        message: "adaptiveMinPercent doit être inférieur ou égal à adaptiveMaxPercent",
+        path: ["adaptiveMinPercent"],
     });
 
 export const UpdateTargetInputSchema = z
@@ -158,6 +242,25 @@ export const UpdateTargetInputSchema = z
         whaleProportionPercent: targetWhaleProportionValidator.nullable().optional(),
         maxSlippagePercent: targetMaxSlippageValidator.nullable().optional(),
         rejectWhenOrderbookUnavailable: z.boolean().nullable().optional(),
+        maxNegativeSlippagePercent: maxNegativeSlippagePercentValidator.nullable().optional(),
+        maxResolutionDays: maxResolutionDaysValidator.nullable().optional(),
+        maxSignalAgeSeconds: maxSignalAgeSecondsValidator.nullable().optional(),
+        maxSpreadPoints: maxSpreadPointsValidator.nullable().optional(),
+        minOrderbookLiquidityPercent: minOrderbookLiquidityPercentValidator.nullable().optional(),
+        maxConsecutiveTargetFailures: maxConsecutiveTargetFailuresValidator.nullable().optional(),
+        targetFailureCooldownMinutes: targetFailureCooldownMinutesValidator.nullable().optional(),
+        adaptiveMinPercent: adaptivePercentValidator.nullable().optional(),
+        adaptiveMaxPercent: adaptivePercentValidator.nullable().optional(),
+        adaptiveThresholdUsdc: PositiveNumberSchema.nullable().optional(),
+        sizeTiers: sizeTiersArraySchema.nullable().optional(),
+        orderExecutionType: OrderExecutionTypeSchema.nullable().optional(),
+        makerPostOnly: z.boolean().nullable().optional(),
+        makerPriceOffsetTicks: makerPriceOffsetTicksValidator.nullable().optional(),
+        makerRestTimeoutSeconds: makerRestTimeoutSecondsValidator.nullable().optional(),
+        takeProfitPercent: takeProfitPercentValidator.nullable().optional(),
+        stopLossPercent: stopLossPercentValidator.nullable().optional(),
+        trailingStopPercent: trailingStopPercentValidator.nullable().optional(),
+        maxHoldHours: maxHoldHoursValidator.nullable().optional(),
         maxExposureUsdc: NonNegativeNumberSchema.nullable().optional(),
         minTradeSizeUsdc: NonNegativeNumberSchema.nullable().optional(),
         minTradeBehavior: MinTradeBehaviorSchema.nullable().optional(),
@@ -168,6 +271,7 @@ export const UpdateTargetInputSchema = z
         sellExitStrategy: SellExitStrategySchema.nullable().optional(),
         sellExitPercent: targetSellExitPercentValidator.nullable().optional(),
         autoRedeemEnabled: z.boolean().nullable().optional(),
+        autoScoringExcluded: z.boolean().optional(),
         minPrice: targetMinPriceValidator.nullable().optional(),
         maxPrice: targetMaxPriceValidator.nullable().optional(),
         simulationMode: z.boolean().optional(),
@@ -176,6 +280,10 @@ export const UpdateTargetInputSchema = z
     .refine(hasValidPriceBounds, {
         message: "La cote minimale de la cible doit être strictement inférieure à sa cote maximale",
         path: ["minPrice"],
+    })
+    .refine(hasValidAdaptiveBounds, {
+        message: "adaptiveMinPercent doit être inférieur ou égal à adaptiveMaxPercent",
+        path: ["adaptiveMinPercent"],
     });
 
 export const TargetTraderStatsSchema = z.object({
@@ -202,6 +310,25 @@ export const TargetTraderSchema = z.object({
     whaleProportionPercent: targetWhaleProportionValidator.optional(),
     maxSlippagePercent: targetMaxSlippageValidator.optional(),
     rejectWhenOrderbookUnavailable: z.boolean().optional(),
+    maxNegativeSlippagePercent: maxNegativeSlippagePercentValidator.optional(),
+    maxResolutionDays: maxResolutionDaysValidator.optional(),
+    maxSignalAgeSeconds: maxSignalAgeSecondsValidator.optional(),
+    maxSpreadPoints: maxSpreadPointsValidator.optional(),
+    minOrderbookLiquidityPercent: minOrderbookLiquidityPercentValidator.optional(),
+    maxConsecutiveTargetFailures: maxConsecutiveTargetFailuresValidator.optional(),
+    targetFailureCooldownMinutes: targetFailureCooldownMinutesValidator.optional(),
+    adaptiveMinPercent: adaptivePercentValidator.optional(),
+    adaptiveMaxPercent: adaptivePercentValidator.optional(),
+    adaptiveThresholdUsdc: PositiveNumberSchema.optional(),
+    sizeTiers: sizeTiersArraySchema.optional(),
+    orderExecutionType: OrderExecutionTypeSchema.optional(),
+    makerPostOnly: z.boolean().optional(),
+    makerPriceOffsetTicks: makerPriceOffsetTicksValidator.optional(),
+    makerRestTimeoutSeconds: makerRestTimeoutSecondsValidator.optional(),
+    takeProfitPercent: takeProfitPercentValidator.optional(),
+    stopLossPercent: stopLossPercentValidator.optional(),
+    trailingStopPercent: trailingStopPercentValidator.optional(),
+    maxHoldHours: maxHoldHoursValidator.optional(),
     maxExposureUsdc: NonNegativeNumberSchema.optional(),
     minTradeSizeUsdc: NonNegativeNumberSchema.optional(),
     minTradeBehavior: MinTradeBehaviorSchema.optional(),
@@ -212,10 +339,13 @@ export const TargetTraderSchema = z.object({
     sellExitStrategy: SellExitStrategySchema.optional(),
     sellExitPercent: targetSellExitPercentValidator.optional(),
     autoRedeemEnabled: z.boolean().optional(),
+    autoScoringExcluded: z.boolean().optional(),
     minPrice: targetMinPriceValidator.optional(),
     maxPrice: targetMaxPriceValidator.optional(),
     simulationMode: z.boolean().optional(),
     notifications: TargetNotificationConfigSchema.optional(),
+    circuitBreaker: TargetCircuitBreakerStateSchema.optional(),
+    scoring: TargetScoringSnapshotSchema.optional(),
     stats: TargetTraderStatsSchema,
     createdAt: UnixTimestampSchema,
     updatedAt: UnixTimestampSchema,

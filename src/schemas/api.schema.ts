@@ -232,3 +232,14 @@ export const PerformanceDashboardResponseSchema = z.object({
     rejectionSummary: RejectionImpactSummarySchema,
     whaleBreakdown: z.array(WhaleComparisonRowSchema),
 });
+
+export const BotMetricsSnapshotSchema = z.object({
+    realizedPnlUsdc: z.number(),
+    dailyRealizedPnlUsdc: z.number().optional(),
+    peakRealizedPnlUsdc: z.number().optional(),
+    availableCashUsdc: z.number().optional(),
+    initialCapitalUsdc: z.number().optional(),
+    totalSettledPayoutUsdc: z.number().optional(),
+    consecutiveWins: z.number().int().min(0).optional(),
+    consecutiveLosses: z.number().int().min(0).optional(),
+});
