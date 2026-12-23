@@ -829,9 +829,28 @@ export function simulateOrderDecision(
 
     const finalOrderUsdc = Math.floor(capped * 100) / 100;
     if (finalOrderUsdc < 1.0) {
-        const reason = `SOLDE_INSUFFISANT (Taille calculée ${finalOrderUsdc.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        let code = "TAILLE_SOUS_MINIMUM";
+        let reason = `TAILLE_SOUS_MINIMUM (Taille calculée ${finalOrderUsdc.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+
+        if (limitingFactor === "TARGET_EXPOSURE") {
+            code = "EXPOSITION_MAX_BALEINE_ATTEINTE";
+            reason = `EXPOSITION_MAX_BALEINE_ATTEINTE (Déjà alloué: ${currentTargetExposure.toFixed(2)} USDC / Plafond: ${maxTargetExp.toFixed(2)} USDC, restant: ${finalOrderUsdc.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        } else if (limitingFactor === "MARKET_EXPOSURE") {
+            code = "EXPOSITION_MAX_MARCHE_ATTEINTE";
+            reason = `EXPOSITION_MAX_MARCHE_ATTEINTE (Déjà investi: ${currentMarketExposure.toFixed(2)} USDC / Plafond: ${maxMarketExp.toFixed(2)} USDC, restant: ${finalOrderUsdc.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        } else if (limitingFactor === "TARGET_CAP") {
+            code = "TAILLE_SOUS_MINIMUM";
+            reason = `TAILLE_SOUS_MINIMUM (Plafond baleine ${(targetOnlyCap ?? finalOrderUsdc).toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        } else if (limitingFactor === "GLOBAL_CAP") {
+            code = "TAILLE_SOUS_MINIMUM";
+            reason = `TAILLE_SOUS_MINIMUM (Plafond global ${globalMaxCap.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        } else if (limitingFactor === "AVAILABLE_CASH") {
+            code = "SOLDE_INSUFFISANT";
+            reason = `SOLDE_INSUFFISANT (Cash disponible: ${effectiveBalance.toFixed(2)} USDC < 1.00 USDC minimum Polymarket)`;
+        }
+
         pushStep("Plafonds & minimum Polymarket", reason, "reject");
-        return rejectSimulation(rules, steps, "SOLDE_INSUFFISANT", reason, raw, afterMinFloor);
+        return rejectSimulation(rules, steps, code, reason, raw, afterMinFloor);
     }
 
     if (limitingFactor !== "NONE" && limitingFactor !== "MIN_FLOOR") {
