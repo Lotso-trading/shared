@@ -1,3 +1,13 @@
+## [1.2.1](https://github.com/Lotso-trading/shared/compare/v1.2.0...v1.2.1) (2026-12-11)
+
+### ♻️ Code Refactoring
+
+* **risk:** extract pushStep function for order simulation steps ([4f43276](https://github.com/Lotso-trading/shared/commit/4f4327682d2c1f03402420050c569c5f2f66976c))
+
+### 📦 Dependencies
+
+* **deps:** increment build version to 18 and update formatting ([434796e](https://github.com/Lotso-trading/shared/commit/434796e3d2260c878270f57cbf499a813c22fbee))
+
 ## [1.2.0](https://github.com/Lotso-trading/shared/compare/v1.1.0...v1.2.0) (2026-12-08)
 
 ### ✨ Features
