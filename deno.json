@@ -1,7 +1,7 @@
 {
     "name": "@lotso-trading/shared",
-    "version": "BETA",
-    "build": "0",
+    "version": "1.2.1",
+    "build": "1",
     "exports": "./src/index.ts",
     "imports": {
         "zod": "npm:zod@^4.6.7"
