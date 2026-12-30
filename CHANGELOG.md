@@ -1,3 +1,19 @@
+## [1.3.0](https://github.com/Lotso-trading/shared/compare/v1.2.1...v1.3.0) (2026-12-30)
+
+### ✨ Features
+
+* **notify-lotso-core:** dispatch submodule update for lotso-core on push ([43debc2](https://github.com/Lotso-trading/shared/commit/43debc23d76e67cab118996648c20a08bed6099e))
+* **risk:** add new risk configuration options and validation rules ([e72b945](https://github.com/Lotso-trading/shared/commit/e72b94567dd7e36e1d24560e4295413cb09892ca))
+
+### ♻️ Code Refactoring
+
+* **risk:** enhance order decision simulation error handling ([09937e5](https://github.com/Lotso-trading/shared/commit/09937e52ae13bf4d19bd0514566f767b5478450a))
+
+### 📦 Dependencies
+
+* **deps:** update biome schema version to 2.6.11 ([b9a934b](https://github.com/Lotso-trading/shared/commit/b9a934b222bab42589906f1223281e4e7c335a5a))
+* **deps:** update version and build number in deno.json ([8351673](https://github.com/Lotso-trading/shared/commit/8351673ebe59222be45b7f67d1f9af0a42af76f3))
+
 ## [1.2.1](https://github.com/Lotso-trading/shared/compare/v1.2.0...v1.2.1) (2026-12-11)
 
 ### ♻️ Code Refactoring
