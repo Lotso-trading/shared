@@ -7,6 +7,8 @@ import {
     ProbabilityPriceSchema,
     UnixTimestampSchema,
 } from "./common.schema.ts";
+import { PositionCloseReasonSchema } from "./position.schema.ts";
+import { OrderExecutionTypeSchema } from "./risk.schema.ts";
 
 export const TradeSideSchema = z.enum(["BUY", "SELL"]);
 
@@ -79,6 +81,8 @@ export const ExecutedTradeSchema = z.object({
     whaleSizeUsdc: NonNegativeNumberSchema.optional(),
     intendedOrderUsdc: NonNegativeNumberSchema.optional(),
     intendedShares: NonNegativeNumberSchema.optional(),
+    exitReason: PositionCloseReasonSchema.optional(),
+    orderExecutionType: OrderExecutionTypeSchema.optional(),
     isDryRun: z.boolean(),
     executedAt: UnixTimestampSchema,
 });

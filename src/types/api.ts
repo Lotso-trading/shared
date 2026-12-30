@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type {
     ApiErrorResponseSchema,
+    BotMetricsSnapshotSchema,
     ClosedPositionsTotalsSchema,
     PaginationQuerySchema,
     PerformanceDashboardQuerySchema,
@@ -39,6 +40,7 @@ export type PeriodSummaryResponse = z.infer<typeof PeriodSummaryResponseSchema>;
 export type ServiceVersions = z.infer<typeof ServiceVersionsSchema>;
 export type SyncRequestResponse = z.infer<typeof SyncRequestResponseSchema>;
 export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>;
+export type BotMetricsSnapshot = z.infer<typeof BotMetricsSnapshotSchema>;
 export type PerformanceWindow = z.infer<typeof PerformanceWindowSchema>;
 export type PerformanceDashboardQueryParsed = z.infer<typeof PerformanceDashboardQuerySchema>;
 export type PerformanceDashboardQuery = z.input<typeof PerformanceDashboardQuerySchema>;
